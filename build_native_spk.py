@@ -14,7 +14,7 @@ no kernel privileges. conf/privilege declares only run-as=package; there are
 no tool entries and no file capabilities, which is what DSM 7 rejects.
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative4-3.3.1-4.spk
+Output: dist/MoviePilotNative5-3.3.1-5.spk
 """
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative4-3.3.1-4.spk"
+OUT = DIST / "MoviePilotNative5-3.3.1-5.spk"
 
-PKG = "MoviePilotNative4"
-VERSION = "3.3.1-4"
+PKG = "MoviePilotNative5"
+VERSION = "3.3.1-5"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -76,27 +76,28 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-4
-  - No privileged declarations at all: conf/privilege has only run-as=package,
-    no tool entries and no Linux capabilities (fixes DSM 7 install rejection).
-  - Replaces mount/chroot helper with a static proot v5.5.0 binary for
-    userspace rootfs isolation; works with an unprivileged service user.
-  - Package ID renamed to MoviePilotNative4 to avoid stale DSM state.
+CHANGELOG = """3.3.1-5
+  - Fix r4 startup failure: proot's short "-k" means --kernel-release and
+    consumed "-R"; use --kill-on-exit so the rootfs path is parsed correctly.
+  - No privileged declarations: conf/privilege has only run-as=package, no
+    tool entries and no Linux capabilities (DSM 7 install succeeds).
+  - Static proot v5.5.0 provides userspace rootfs isolation without
+    mount(2)/chroot(2); works with an unprivileged service user.
+  - Package ID is MoviePilotNative5 (fresh install, no stale DSM state).
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
-  - Package Center start/stop/status integration; no Docker dependency.
 """
 
 PRIVILEGE = """{
     "defaults": {
         "run-as": "package"
     },
-    "username": "MoviePilotNative4"
+    "username": "MoviePilotNative5"
 }
 """
 
 HELPERS = r'''
-PKG="MoviePilotNative4"
+PKG="MoviePilotNative5"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
 PROOT="$TARGET/bin/proot"
@@ -171,7 +172,7 @@ running() {
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
-# DSM 7 control script for MoviePilotNative4 (start | stop | status | killall | log)
+# DSM 7 control script for MoviePilotNative5 (start | stop | status | killall | log)
 ''' + HELPERS + r'''
 do_start() {
     load_settings
@@ -204,7 +205,7 @@ do_start() {
     log "Starting userspace rootfs via proot: $ROOTFS"
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.
-    nohup "$PROOT" -k -R "$ROOTFS" \
+    nohup "$PROOT" --kill-on-exit -R "$ROOTFS" \
         -b "$CONFIG_DIR:/config" \
         -b "$CORE_DIR:/moviepilot/.cloakbrowser" \
         -b "$MEDIA_DIR:/media" \
@@ -312,9 +313,9 @@ exit 0
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
-START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status start "$@"\n'
-STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status stop "$@"\n'
-WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status "$@"\n'
+START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative5/scripts/start-stop-status start "$@"\n'
+STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative5/scripts/start-stop-status stop "$@"\n'
+WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative5/scripts/start-stop-status "$@"\n'
 
 
 def make_icons() -> None:
@@ -385,7 +386,7 @@ def build() -> None:
 
     make_icons()
 
-    # package.tgz: payload installed into /var/packages/MoviePilotNative4/target/
+    # package.tgz: payload installed into /var/packages/MoviePilotNative5/target/
     payload = STAGE / "package.tgz"
     with tarfile.open(payload, "w:gz", compresslevel=6) as tf:
         # rootfs (exclude volatile dirs; guest mount points are added below)

@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative4-3.3.1-4.spk"
+SPK = ROOT / "dist" / "MoviePilotNative5-3.3.1-5.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative4"', 'version="3.3.1-4"',
+    for field in ('package="MoviePilotNative5"', 'version="3.3.1-5"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
@@ -32,7 +32,8 @@ with tarfile.open(SPK) as tf:
     check("privilege has no capabilities", "cap_" not in privilege)
     check("privilege has no helper reference", "mp-helper" not in privilege)
     ctl = tf.extractfile("scripts/start-stop-status").read().decode("utf-8")
-    check("control script launches proot", 'nohup "$PROOT" -k -R "$ROOTFS"' in ctl)
+    check("control script launches proot", 'nohup "$PROOT" --kill-on-exit -R "$ROOTFS"' in ctl)
+    check("control script has no ambiguous -k flag", " -k " not in ctl)
     check("control script maps persistent dirs", '-b "$CONFIG_DIR:/config"' in ctl and '-w /' in ctl)
     check("control script has no chroot", "chroot " not in ctl)
     check("control script has no helper", "mp-helper" not in ctl)
