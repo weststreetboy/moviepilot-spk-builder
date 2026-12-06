@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative-3.3.1-2.spk"
+SPK = ROOT / "dist" / "MoviePilotNative3-3.3.1-3.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative"', 'version="3.3.1-2"',
+    for field in ('package="MoviePilotNative3"', 'version="3.3.1-3"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")

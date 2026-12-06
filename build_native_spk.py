@@ -11,7 +11,7 @@ browser profile are bind-mounted from a DSM volume for persistence.
 
 This is a native Package Center package: no Docker, no Container Manager.
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative-3.3.1-2.spk
+Output: dist/MoviePilotNative3-3.3.1-3.spk
 
 DSM 7 refuses packages that declare run-as=root. This build therefore declares
 run-as=package and ships a tiny capability-enabled helper (bin/mp-helper) for
@@ -30,10 +30,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative-3.3.1-2.spk"
+OUT = DIST / "MoviePilotNative3-3.3.1-3.spk"
 
-PKG = "MoviePilotNative"
-VERSION = "3.3.1-2"
+PKG = "MoviePilotNative3"
+VERSION = "3.3.1-3"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -77,7 +77,8 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-2
+CHANGELOG = """3.3.1-3
+  - Package ID renamed to MoviePilotNative3 to avoid stale DSM privilege state.
   - DSM 7 compliant: run-as=package instead of root (fixes install rejection).
   - Adds bin/mp-helper with declared cap_sys_admin + cap_sys_chroot for
     bind mounts and chroot; no arbitrary root shell.
@@ -91,7 +92,7 @@ PRIVILEGE = """{
     "defaults": {
         "run-as": "package"
     },
-    "username": "MoviePilotNative",
+    "username": "MoviePilotNative3",
     "tool": [
         {
             "relpath": "bin/mp-helper",
@@ -105,7 +106,7 @@ PRIVILEGE = """{
 """
 
 HELPERS = r'''
-PKG="MoviePilotNative"
+PKG="MoviePilotNative3"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
 HELPER="$TARGET/bin/mp-helper"
@@ -195,7 +196,7 @@ running() {
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
-# DSM 7 control script for MoviePilotNative (start | stop | status | killall | log)
+# DSM 7 control script for MoviePilotNative3 (start | stop | status | killall | log)
 ''' + HELPERS + r'''
 do_start() {
     load_settings
@@ -325,9 +326,9 @@ exit 0
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
-START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative/scripts/start-stop-status start "$@"\n'
-STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative/scripts/start-stop-status stop "$@"\n'
-WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative/scripts/start-stop-status "$@"\n'
+START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status start "$@"\n'
+STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status stop "$@"\n'
+WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status "$@"\n'
 
 
 def make_icons() -> None:
@@ -398,7 +399,7 @@ def build() -> None:
 
     make_icons()
 
-    # package.tgz: payload installed into /var/packages/MoviePilotNative/target/
+    # package.tgz: payload installed into /var/packages/MoviePilotNative3/target/
     payload = STAGE / "package.tgz"
     with tarfile.open(payload, "w:gz", compresslevel=6) as tf:
         # rootfs (exclude volatile dirs that must be recreated at runtime)
