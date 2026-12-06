@@ -51,6 +51,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Install build dependencies
+        run: python3 -m pip install --quiet pillow
+
       - name: Build SPK
         run: python3 build_native_spk.py
 
