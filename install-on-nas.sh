@@ -3,8 +3,8 @@
 # 用法: sudo sh install-on-nas.sh
 set -eu
 
-RELEASE="v3.3.1-native-r6"
-FILE="MoviePilotNative6-3.3.1-6.spk"
+RELEASE="v3.3.1-native-r7"
+FILE="MoviePilotNative7-3.3.1-6.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 
@@ -18,21 +18,21 @@ echo "==> 校验 SPK 结构 (tar)"
 tar -tf "$DEST" >/dev/null
 echo "    OK: 有效 SPK 归档"
 
-echo "==> 清理已安装但启动失败的 r5 套件（未启动，无数据）"
-synopkg stop MoviePilotNative5 >/dev/null 2>&1 || true
-synopkg uninstall MoviePilotNative5 >/dev/null 2>&1 || true
+echo "==> 清理已安装但启动失败的 r6 套件（配置目录权限问题，无有效数据）"
+synopkg stop MoviePilotNative6 >/dev/null 2>&1 || true
+synopkg uninstall MoviePilotNative6 >/dev/null 2>&1 || true
 
 echo "==> 安装套件"
 synopkg install "$DEST"
 
 echo "==> 启动套件"
-synopkg start MoviePilotNative6
+synopkg start MoviePilotNative7
 
 echo "==> 状态"
-synopkg status MoviePilotNative6 || true
+synopkg status MoviePilotNative7 || true
 
 echo ""
 echo "完成。浏览器访问 http://<NAS>:3000 初始化管理员。"
-echo "配置与数据目录: /var/packages/MoviePilotNative6/home/data"
-echo "日志: /var/packages/MoviePilotNative6/var/MoviePilotNative6.log"
-echo "卸载: synopkg stop MoviePilotNative6 && synopkg uninstall MoviePilotNative6 (数据保留)"
+echo "配置与数据目录: /var/packages/MoviePilotNative7/home/data"
+echo "日志: /var/packages/MoviePilotNative7/var/MoviePilotNative7.log"
+echo "卸载: synopkg stop MoviePilotNative7 && synopkg uninstall MoviePilotNative7 (数据保留)"

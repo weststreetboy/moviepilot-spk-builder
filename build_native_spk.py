@@ -14,7 +14,7 @@ no kernel privileges. conf/privilege declares only run-as=package; there are
 no tool entries and no file capabilities, which is what DSM 7 rejects.
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative6-3.3.1-6.spk
+Output: dist/MoviePilotNative7-3.3.1-7.spk
 """
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative6-3.3.1-6.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-7.spk"
 
-PKG = "MoviePilotNative6"
-VERSION = "3.3.1-6"
+PKG = "MoviePilotNative7"
+VERSION = "3.3.1-7"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -76,17 +76,21 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-6
+CHANGELOG = """3.3.1-7
+  - Fix r6 startup failure: DSM install scripts run as root, so the data
+    directory was owned by root while the service runs as the package user;
+    entrypoint failed to create /config/.cache and /config/.browser.
+    postinst now chowns the data tree to SYNOPKG_PKGUSER so it is writable.
   - Fix r5 startup failure: DSM mounts /tmp with noexec, so proot could not
     create/execute its ptrace helpers before guest path translation started.
-    PROOT_TMP_DIR now points to a writable executable directory on the volume.
+    PROOT_TMP_DIR points to a writable executable directory on the volume.
   - Fix r4 startup failure: proot's short "-k" means --kernel-release and
     consumed "-R"; use --kill-on-exit so the rootfs path is parsed correctly.
   - No privileged declarations: conf/privilege has only run-as=package, no
     tool entries and no Linux capabilities (DSM 7 install succeeds).
   - Static proot v5.5.0 provides userspace rootfs isolation without
     mount(2)/chroot(2); works with an unprivileged service user.
-  - Package ID is MoviePilotNative6 (fresh install, no stale DSM state).
+  - Package ID is MoviePilotNative7 (fresh install, no stale DSM state).
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
 """
@@ -95,12 +99,12 @@ PRIVILEGE = """{
     "defaults": {
         "run-as": "package"
     },
-    "username": "MoviePilotNative6"
+    "username": "MoviePilotNative7"
 }
 """
 
 HELPERS = r'''
-PKG="MoviePilotNative6"
+PKG="MoviePilotNative7"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
 PROOT="$TARGET/bin/proot"
@@ -179,7 +183,7 @@ running() {
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
-# DSM 7 control script for MoviePilotNative6 (start | stop | status | killall | log)
+# DSM 7 control script for MoviePilotNative7 (start | stop | status | killall | log)
 ''' + HELPERS + r'''
 do_start() {
     load_settings
@@ -280,7 +284,15 @@ POSTINST = r'''#!/bin/sh
 ''' + HELPERS + r'''
 main() {
     load_settings
-    mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" 2>/dev/null
+    # DSM install scripts run as root, but the service runs as the package
+    # user (conf/privilege). Hand the data tree to that user so entrypoint
+    # can create /config/.cache, /config/.browser, etc. at runtime.
+    mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" \
+             "$ROOT/tmp" "$ROOT/run" "$ROOT/run/proot-tmp" \
+             "$ROOT/nginx/log" "$ROOT/nginx/lib" 2>/dev/null
+    _owner="${SYNOPKG_PKGUSER:-$PKG}"
+    id "$_owner" >/dev/null 2>&1 || _owner="$PKG"
+    chown -R "$_owner" "$ROOT" 2>/dev/null || true
     if [ ! -f "$CFG" ]; then
         cat > "$CFG" <<EOF
 # MoviePilot native SPK settings (shell syntax)
@@ -323,9 +335,9 @@ exit 0
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
-START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative6/scripts/start-stop-status start "$@"\n'
-STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative6/scripts/start-stop-status stop "$@"\n'
-WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative6/scripts/start-stop-status "$@"\n'
+START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status start "$@"\n'
+STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status stop "$@"\n'
+WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status "$@"\n'
 
 
 def make_icons() -> None:
@@ -396,7 +408,7 @@ def build() -> None:
 
     make_icons()
 
-    # package.tgz: payload installed into /var/packages/MoviePilotNative6/target/
+    # package.tgz: payload installed into /var/packages/MoviePilotNative7/target/
     payload = STAGE / "package.tgz"
     with tarfile.open(payload, "w:gz", compresslevel=6) as tf:
         # rootfs (exclude volatile dirs; guest mount points are added below)
