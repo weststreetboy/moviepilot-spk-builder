@@ -306,6 +306,8 @@ def tar_add(tf: tarfile.TarFile, path: Path, arcname: str) -> None:
     elif path.is_dir():
         ti.mode = 0o755
         tf.addfile(ti)
+        for child in sorted(path.iterdir(), key=lambda p: p.as_posix()):
+            tar_add(tf, child, f"{arcname}/{child.name}")
 
 
 def build() -> None:
