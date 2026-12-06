@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Byte-level verification of the generated native SPK (r4, proot/no-capability)."""
+"""Byte-level verification of the generated native SPK (r6, proot/no-capability)."""
 import io
 import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative5-3.3.1-5.spk"
+SPK = ROOT / "dist" / "MoviePilotNative6-3.3.1-6.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative5"', 'version="3.3.1-5"',
+    for field in ('package="MoviePilotNative6"', 'version="3.3.1-6"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
@@ -34,6 +34,9 @@ with tarfile.open(SPK) as tf:
     ctl = tf.extractfile("scripts/start-stop-status").read().decode("utf-8")
     check("control script launches proot", 'nohup "$PROOT" --kill-on-exit -R "$ROOTFS"' in ctl)
     check("control script has no ambiguous -k flag", " -k " not in ctl)
+    check("control script exports PROOT_TMP_DIR",
+          'export PROOT_TMP_DIR="$ROOT/run/proot-tmp"' in ctl)
+    check("control script creates proot scratch dir", '"$ROOT/run/proot-tmp"' in ctl and 'chmod 700' in ctl)
     check("control script maps persistent dirs", '-b "$CONFIG_DIR:/config"' in ctl and '-w /' in ctl)
     check("control script has no chroot", "chroot " not in ctl)
     check("control script has no helper", "mp-helper" not in ctl)
