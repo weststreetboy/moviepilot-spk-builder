@@ -50,15 +50,33 @@ jobs:
           test -f payload/rootfs/public/index.html
           test -f payload/rootfs/app/version.py
 
-      - name: Patch entrypoint for non-root DSM service user
+      - name: Patch runtime for non-root DSM service user
         run: |
           set -euxo pipefail
-          sed -i 's/^correct_file_permissions$/INFO "→ DSM native: skip root-only permission fix"/' payload/rootfs/entrypoint.sh
-          grep -n 'DSM native' payload/rootfs/entrypoint.sh
-          # supervisord refuses user=root when launched as an unprivileged user.
-          sed -i '/^user=root$/d' payload/rootfs/etc/supervisor/supervisord.conf
-          sed -i '/^chown=root:moviepilot$/d' payload/rootfs/etc/supervisor/supervisord.conf
-          ! grep -q '^user=root$' payload/rootfs/etc/supervisor/supervisord.conf
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          ep = Path('payload/rootfs/entrypoint.sh')
+          text = ep.read_text(encoding='utf-8', errors='surrogateescape')
+          lines = text.splitlines(True)
+          patch = (
+              '# DSM 7 native SPK: service runs as an unprivileged package user.\n'
+              'chown() { return 0; }\n'
+              'gosu() { shift; "$@"; }\n'
+          )
+          idx = 1 if lines and lines[0].startswith('#!') else 0
+          lines.insert(idx, patch)
+          ep.write_text(''.join(lines), encoding='utf-8', errors='surrogateescape')
+          print('entrypoint patched:', len(patch), 'bytes')
+
+          for conf in Path('payload/rootfs/etc').rglob('supervisord.conf'):
+              s = conf.read_text(encoding='utf-8', errors='surrogateescape')
+              s2 = re.sub(r'(?m)^\s*(user=root|chown=root:moviepilot)\s*$', '', s)
+              conf.write_text(s2, encoding='utf-8', errors='surrogateescape')
+              print('supervisor patched:', conf, s != s2)
+          PY
+          grep -n 'DSM 7 native SPK' payload/rootfs/entrypoint.sh
 
       - uses: actions/setup-python@v5
         with:
