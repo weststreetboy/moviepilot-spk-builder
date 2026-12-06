@@ -1,32 +1,43 @@
-# MoviePilot 3.3.1 原生 SPK r3（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r4（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
-## r3 修复
+## r4 修复：彻底移除特权声明
 
-- **套件 ID 改为 `MoviePilotNative3`**。r2 虽已声明 `run-as: package`，但 DSM 仍可能读取上次失败安装遗留的同名套件权限记录而继续报 root 拒绝；新 ID 为全新安装记录。
-- 保持 r2 的 DSM 7 合规改造：`run-as: package`、能力助手 `bin/mp-helper`（`cap_sys_admin` + `cap_sys_chroot`）、入口 `chown()`/`gosu()` 空实现、supervisor 去 `user=root`。
-- 数据目录：套件私有 `home/data`。
+- DSM 7 拒绝 r1（`run-as: root`）以及 r2/r3（`tool[].capabilities: cap_sys_admin,cap_sys_chroot`）。
+- r4 的 `conf/privilege` **只有 `run-as: package`**：无 `tool` 段、无文件能力、无 setuid。
+- rootfs 隔离改用**静态链接 proot v5.5.0**，纯用户态 ptrace 路径转换：不使用 `mount(2)`、`chroot(2)`，不需要任何内核特权。
+- 套件 ID 改为 `MoviePilotNative4`，版本 `3.3.1-4`。
 
 ## 特点
 
-- **无需 Docker / Container Manager**，套件中心直接安装
-- 自带 Python 3.14.7、nginx、supervisor、ffmpeg、rclone（私有 rootfs + chroot 运行）
-- 前端 dist、插件、站点资源与官方镜像一致
+- **无需 Docker / Container Manager，也无需矿神 Python / Node / FFMpeg 从属套件**
+- 自带 Python 3.14.7、nginx、supervisor、ffmpeg、rclone、前端 dist、插件与资源
+- Web 端口 3000，API 端口 3001
 
 ## 安装
 
-1. 下载 `MoviePilotNative3-3.3.1-3.spk`
+1. 下载 `MoviePilotNative4-3.3.1-4.spk`
 2. DSM 套件中心 → 手动安装 → 选择该 SPK
-3. 安装完成后访问 `http://<NAS>:3000` 初始化管理员（API 端口 3001）
-4. 配置：`/var/packages/MoviePilotNative3/home/data/settings.conf`
+3. 访问 `http://<NAS>:3000` 初始化管理员
+4. 一键命令（SSH）：
 
-## 端口
+```bash
+sudo curl -fsSL -o /tmp/install-mp.sh \
+  https://raw.githubusercontent.com/weststreetboy/moviepilot-spk-builder/main/install-on-nas.sh
+sudo sh /tmp/install-mp.sh
+```
 
-- Web：3000
-- API：3001
+## 数据与日志
 
-## 排障
+- 数据：`/var/packages/MoviePilotNative4/home/data`（config、core、media、tmp、nginx 日志）
+- 日志：`/var/packages/MoviePilotNative4/var/MoviePilotNative4.log`
+- 启停：`synopkg start|stop MoviePilotNative4`
 
-- 启动失败先看 `/var/packages/MoviePilotNative3/var/MoviePilotNative3.log`
-- 若出现 `bind mount failed`，检查 `/var/packages/MoviePilotNative3/conf/privilege` 是否含 `cap_sys_admin,cap_sys_chroot`
+## 校验
+
+GitHub Actions 云端执行 40+ 项字节级校验：`run-as=package`、无 `tool` 段、无 `cap_*`、控制脚本无 `chroot`、`bin/proot` 为 ELF 且权限 0755、载荷完整、脚本权限正确。
+
+## 说明
+
+本机无 DS1821+ 真机；proot 依赖 `ptrace`，对自身子进程附加在标准 Linux 内核下允许非特权用户执行。若启动失败请查看上述日志。r1/r2/r3 包均已废弃，勿再使用。

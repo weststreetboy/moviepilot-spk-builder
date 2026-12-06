@@ -5,17 +5,16 @@ Build a DSM 7 native SPK for MoviePilot v3.3.1 from the official OCI image.
 
 The image runtime is Debian trixie / Python 3.14.7. DSM ships an older glibc,
 so binaries cannot be executed directly. The SPK therefore installs a private
-rootfs and starts it with chroot(2): the process sees the image's own glibc,
-Python 3.14.7, nginx, supervisor and ffmpeg, while /config, media and the
-browser profile are bind-mounted from a DSM volume for persistence.
+rootfs and starts it with a statically linked proot(1): the process sees the
+image's own glibc, Python 3.14.7, nginx, supervisor and ffmpeg, while /config,
+media and the browser profile are mapped from a DSM volume for persistence.
 
-This is a native Package Center package: no Docker, no Container Manager.
+This is a native Package Center package: no Docker, no Container Manager, and
+no kernel privileges. conf/privilege declares only run-as=package; there are
+no tool entries and no file capabilities, which is what DSM 7 rejects.
+
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative3-3.3.1-3.spk
-
-DSM 7 refuses packages that declare run-as=root. This build therefore declares
-run-as=package and ships a tiny capability-enabled helper (bin/mp-helper) for
-the only privileged operations needed: bind mounts and chroot(2).
+Output: dist/MoviePilotNative4-3.3.1-4.spk
 """
 from __future__ import annotations
 
@@ -30,10 +29,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative3-3.3.1-3.spk"
+OUT = DIST / "MoviePilotNative4-3.3.1-4.spk"
 
-PKG = "MoviePilotNative3"
-VERSION = "3.3.1-3"
+PKG = "MoviePilotNative4"
+VERSION = "3.3.1-4"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -77,14 +76,14 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-3
-  - Package ID renamed to MoviePilotNative3 to avoid stale DSM privilege state.
-  - DSM 7 compliant: run-as=package instead of root (fixes install rejection).
-  - Adds bin/mp-helper with declared cap_sys_admin + cap_sys_chroot for
-    bind mounts and chroot; no arbitrary root shell.
-  - Data moved to the package home/var directory (writable by service user).
+CHANGELOG = """3.3.1-4
+  - No privileged declarations at all: conf/privilege has only run-as=package,
+    no tool entries and no Linux capabilities (fixes DSM 7 install rejection).
+  - Replaces mount/chroot helper with a static proot v5.5.0 binary for
+    userspace rootfs isolation; works with an unprivileged service user.
+  - Package ID renamed to MoviePilotNative4 to avoid stale DSM state.
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
-  - Private rootfs with Python 3.14.7, nginx and supervisor; runs via chroot.
+  - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
   - Package Center start/stop/status integration; no Docker dependency.
 """
 
@@ -92,24 +91,15 @@ PRIVILEGE = """{
     "defaults": {
         "run-as": "package"
     },
-    "username": "MoviePilotNative3",
-    "tool": [
-        {
-            "relpath": "bin/mp-helper",
-            "user": "package",
-            "group": "package",
-            "capabilities": "cap_sys_admin,cap_sys_chroot",
-            "permission": "0700"
-        }
-    ]
+    "username": "MoviePilotNative4"
 }
 """
 
 HELPERS = r'''
-PKG="MoviePilotNative3"
+PKG="MoviePilotNative4"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
-HELPER="$TARGET/bin/mp-helper"
+PROOT="$TARGET/bin/proot"
 RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
 PIDFILE="$RUN_DIR/${PKG}.pid"
 LOG="$RUN_DIR/${PKG}.log"
@@ -152,40 +142,25 @@ load_settings() {
     fi
 }
 
-check_helper() {
-    if [ ! -x "$HELPER" ]; then
-        echo "ERROR: privilege helper missing: $HELPER" >&2
-        log "ERROR: privilege helper missing"
+check_proot() {
+    if [ ! -x "$PROOT" ]; then
+        echo "ERROR: proot missing: $PROOT" >&2
+        log "ERROR: proot missing"
         return 1
     fi
     return 0
 }
 
-is_mounted() {
-    [ -n "${1:-}" ] || return 1
-    grep -F -q " $1 " /proc/self/mountinfo 2>/dev/null
-}
-
-mount_host() {
-    # Bind persistent host directories into the private rootfs.
-    check_helper || return 1
-    mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" 2>/dev/null
-    mkdir -p "$ROOTFS/config" "$ROOTFS/moviepilot/.cloakbrowser" "$ROOTFS/media" 2>/dev/null
-    mkdir -p "$ROOTFS/run/moviepilot" "$ROOTFS/var/log/nginx" "$ROOTFS/var/lib/nginx" 2>/dev/null
-    "$HELPER" mount "$CONFIG_DIR" "$ROOTFS/config" || true
-    "$HELPER" mount "$CORE_DIR" "$ROOTFS/moviepilot/.cloakbrowser" || true
-    "$HELPER" mount "$MEDIA_DIR" "$ROOTFS/media" || true
-    if ! is_mounted "$ROOTFS/config"; then
-        log "ERROR: bind mount failed. Check helper file capabilities."
-        return 1
-    fi
-    return 0
+prepare_dirs() {
+    # Host-side persistent directories; all files are owned by the service user.
+    mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" \
+             "$ROOT/tmp" "$ROOT/run" "$ROOT/nginx/log" "$ROOT/nginx/lib" 2>/dev/null
+    # Guest mount points are created at build time in the private rootfs.
 }
 
 umount_host() {
-    for p in "$ROOTFS/media" "$ROOTFS/moviepilot/.cloakbrowser" "$ROOTFS/config"; do
-        if is_mounted "$p"; then "$HELPER" umount "$p" 2>/dev/null; fi
-    done
+    # proot uses ptrace path translation; there are no kernel mounts to undo.
+    return 0
 }
 
 running() {
@@ -196,7 +171,7 @@ running() {
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
-# DSM 7 control script for MoviePilotNative3 (start | stop | status | killall | log)
+# DSM 7 control script for MoviePilotNative4 (start | stop | status | killall | log)
 ''' + HELPERS + r'''
 do_start() {
     load_settings
@@ -206,9 +181,11 @@ do_start() {
         log "ERROR: rootfs missing"
         return 1
     fi
-    mount_host || return 1
+    check_proot || return 1
+    prepare_dirs
 
-    # Set up environment inside the chroot via env(1); entrypoint.sh reads these.
+    # entrypoint.sh reads these variables. proot keeps the guest filesystem
+    # view, so absolute guest paths (/config, /opt/venv) remain valid.
     export NGINX_PORT=3000
     export PORT=3001
     export TZ="$TZ_VALUE"
@@ -218,23 +195,32 @@ do_start() {
     export UMASK=000
     export CONFIG_DIR=/config
     export VENV_PATH=/opt/venv
-    export LD_PRELOAD=/usr/local/lib/libjemalloc.so
-    export MALLOC_CONF="narenas:8,dirty_decay_ms:5000,muzzy_decay_ms:0"
     export MOVIEPILOT_DOCKER_SUPERVISOR=true
     # Upstream entrypoint/backend assume a root container user. The DSM
     # service account is non-root; skip gosu and the root-only chown pass.
     export START_NOGOSU=true
     export MOVIEPILOT_SUPERVISOR_PASSWORD="moviepilot-$(date +%s)"
 
-    log "Starting chroot: $ROOTFS"
-    nohup "$HELPER" chroot "$ROOTFS" /usr/bin/tini -g -- /entrypoint.sh >> "$LOG" 2>&1 &
+    log "Starting userspace rootfs via proot: $ROOTFS"
+    # Keep the invocation inline (no shell function): nohup execs an external
+    # command, and function-local positional parameters would be lost.
+    nohup "$PROOT" -k -R "$ROOTFS" \
+        -b "$CONFIG_DIR:/config" \
+        -b "$CORE_DIR:/moviepilot/.cloakbrowser" \
+        -b "$MEDIA_DIR:/media" \
+        -b "$ROOT/tmp:/tmp" \
+        -b "$ROOT/run:/run/moviepilot" \
+        -b "$ROOT/nginx/log:/var/log/nginx" \
+        -b "$ROOT/nginx/lib:/var/lib/nginx" \
+        -w / \
+        /usr/bin/tini -g -- /entrypoint.sh >> "$LOG" 2>&1 &
     _pid=$!
     echo "$_pid" > "$PIDFILE"
 
     _i=0
-    while [ "$_i" -lt 30 ]; do
+    while [ "$_i" -lt 45 ]; do
         if running; then
-            if "$HELPER" chroot "$ROOTFS" /usr/bin/curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
+            if curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
                 log "Started OK. Web: http://<NAS>:${WEB_PORT}  API: ${API_PORT}"
                 return 0
             fi
@@ -326,9 +312,9 @@ exit 0
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
-START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status start "$@"\n'
-STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status stop "$@"\n'
-WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative3/scripts/start-stop-status "$@"\n'
+START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status start "$@"\n'
+STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status stop "$@"\n'
+WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative4/scripts/start-stop-status "$@"\n'
 
 
 def make_icons() -> None:
@@ -399,23 +385,31 @@ def build() -> None:
 
     make_icons()
 
-    # package.tgz: payload installed into /var/packages/MoviePilotNative3/target/
+    # package.tgz: payload installed into /var/packages/MoviePilotNative4/target/
     payload = STAGE / "package.tgz"
     with tarfile.open(payload, "w:gz", compresslevel=6) as tf:
-        # rootfs (exclude volatile dirs that must be recreated at runtime)
+        # rootfs (exclude volatile dirs; guest mount points are added below)
         skip = {f"rootfs/{d}" for d in ("proc", "sys", "dev", "run", "tmp", "var/run")}
         for entry in sorted((SRC).iterdir(), key=lambda p: p.as_posix()):
             rel = f"rootfs/{entry.name}"
             if rel in skip:
                 continue
             tar_add(tf, entry, rel)
-        # capability-enabled helper (DSM chowns/chmods it per conf/privilege)
-        helper = ROOT / "helper" / "mp-helper"
-        if not helper.is_file():
-            raise SystemExit(f"privilege helper missing: {helper}")
-        data = helper.read_bytes()
-        ti = tarfile.TarInfo("bin/mp-helper")
-        ti.size = len(data); ti.mode = 0o700; ti.mtime = 0
+        # proot needs these guest paths to exist for -R and -b mapping.
+        for d in ("proc", "sys", "dev", "tmp", "run", "run/moviepilot",
+                  "var/log/nginx", "var/lib/nginx"):
+            ti = tarfile.TarInfo(f"rootfs/{d}/")
+            ti.type = tarfile.DIRTYPE
+            ti.mode = 0o755; ti.mtime = 0
+            ti.uid = 0; ti.gid = 0; ti.uname = "root"; ti.gname = "root"
+            tf.addfile(ti)
+        # statically linked proot v5.5.0 - no file capabilities, no setuid.
+        proot_bin = ROOT / "helper" / "proot"
+        if not proot_bin.is_file():
+            raise SystemExit(f"static proot binary missing: {proot_bin}")
+        data = proot_bin.read_bytes()
+        ti = tarfile.TarInfo("bin/proot")
+        ti.size = len(data); ti.mode = 0o755; ti.mtime = 0
         ti.uid = 0; ti.gid = 0; ti.uname = "root"; ti.gname = "root"
         tf.addfile(ti, io.BytesIO(data))
         # wrapper CLI
