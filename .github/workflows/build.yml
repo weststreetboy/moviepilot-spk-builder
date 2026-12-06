@@ -1,0 +1,65 @@
+name: Build MoviePilot 3.3.1 native SPK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'build_native_spk.py'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: moviepilot-spk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+          df -h .
+
+      - name: Pull official image (GHCR, amd64)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
+          docker pull --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.1
+
+      - name: Export payload from image
+        run: |
+          set -euxo pipefail
+          CID=$(docker create --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.1)
+          mkdir -p payload/rootfs
+          docker export "$CID" | tar -x -C payload/rootfs
+          docker rm "$CID"
+          du -sh payload/rootfs
+          test -x payload/rootfs/opt/venv/bin/python
+          test -f payload/rootfs/public/index.html
+          test -f payload/rootfs/app/version.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build SPK
+        run: python3 build_native_spk.py
+
+      - name: Verify SPK
+        run: python3 verify_native_spk.py
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v3.3.1-native >/dev/null 2>&1 && gh release delete v3.3.1-native -y || true
+          gh release create v3.3.1-native \
+            dist/MoviePilotNative-3.3.1-1.spk \
+            --title "MoviePilot 3.3.1 native SPK (DS1821+)" \
+            --notes-file RELEASE_NOTES.md
