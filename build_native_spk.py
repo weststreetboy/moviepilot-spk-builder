@@ -314,7 +314,8 @@ def build() -> None:
     required = [SRC / "opt/venv/bin/python", SRC / "public/index.html",
                 SRC / "app/version.py", SRC / "usr/bin/tini"]
     for p in required:
-        if not p.exists():
+        # accept dangling absolute symlinks (venv python) - they resolve in chroot
+        if not (p.exists() or p.is_symlink()):
             raise SystemExit(f"required path missing: {p}")
 
     if STAGE.exists():

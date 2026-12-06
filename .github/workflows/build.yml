@@ -40,7 +40,10 @@ jobs:
           docker export "$CID" | tar -x -C payload/rootfs
           docker rm "$CID"
           du -sh payload/rootfs
-          test -x payload/rootfs/opt/venv/bin/python
+          ls -l payload/rootfs/opt/venv/bin/python || true
+          # venv python is an absolute symlink; after export it is dangling on the
+          # host but resolves correctly once chroot-ed into the package rootfs.
+          [ -e payload/rootfs/opt/venv/bin/python ] || [ -L payload/rootfs/opt/venv/bin/python ]
           test -f payload/rootfs/public/index.html
           test -f payload/rootfs/app/version.py
 
