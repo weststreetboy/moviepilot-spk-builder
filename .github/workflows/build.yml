@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - 'build_native_spk.py'
+      - 'mp_helper.c'
+      - 'verify_native_spk.py'
+      - 'RELEASE_NOTES.md'
       - '.github/workflows/build.yml'
 
 permissions:
@@ -47,12 +50,29 @@ jobs:
           test -f payload/rootfs/public/index.html
           test -f payload/rootfs/app/version.py
 
+      - name: Patch entrypoint for non-root DSM service user
+        run: |
+          set -euxo pipefail
+          sed -i 's/^correct_file_permissions$/INFO "→ DSM native: skip root-only permission fix"/' payload/rootfs/entrypoint.sh
+          grep -n 'DSM native' payload/rootfs/entrypoint.sh
+          # supervisord refuses user=root when launched as an unprivileged user.
+          sed -i '/^user=root$/d' payload/rootfs/etc/supervisor/supervisord.conf
+          sed -i '/^chown=root:moviepilot$/d' payload/rootfs/etc/supervisor/supervisord.conf
+          ! grep -q '^user=root$' payload/rootfs/etc/supervisor/supervisord.conf
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install build dependencies
         run: python3 -m pip install --quiet pillow
+
+      - name: Compile DSM privilege helper
+        run: |
+          set -euxo pipefail
+          mkdir -p helper
+          gcc -O2 -static -Wall -Wextra -o helper/mp-helper mp_helper.c
+          file helper/mp-helper
 
       - name: Build SPK
         run: python3 build_native_spk.py
@@ -64,8 +84,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.1-native >/dev/null 2>&1 && gh release delete v3.3.1-native -y || true
-          gh release create v3.3.1-native \
-            dist/MoviePilotNative-3.3.1-1.spk \
-            --title "MoviePilot 3.3.1 native SPK (DS1821+)" \
+          gh release view v3.3.1-native-r2 >/dev/null 2>&1 && gh release delete v3.3.1-native-r2 -y || true
+          gh release create v3.3.1-native-r2 \
+            dist/MoviePilotNative-3.3.1-2.spk \
+            --title "MoviePilot 3.3.1 native SPK r2 (DS1821+, DSM 7 root-fix)" \
             --notes-file RELEASE_NOTES.md

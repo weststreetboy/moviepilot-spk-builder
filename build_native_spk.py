@@ -11,7 +11,11 @@ browser profile are bind-mounted from a DSM volume for persistence.
 
 This is a native Package Center package: no Docker, no Container Manager.
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative-3.3.1-1.spk
+Output: dist/MoviePilotNative-3.3.1-2.spk
+
+DSM 7 refuses packages that declare run-as=root. This build therefore declares
+run-as=package and ships a tiny capability-enabled helper (bin/mp-helper) for
+the only privileged operations needed: bind mounts and chroot(2).
 """
 from __future__ import annotations
 
@@ -26,10 +30,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative-3.3.1-1.spk"
+OUT = DIST / "MoviePilotNative-3.3.1-2.spk"
 
 PKG = "MoviePilotNative"
-VERSION = "3.3.1-1"
+VERSION = "3.3.1-2"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -73,27 +77,41 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-1
+CHANGELOG = """3.3.1-2
+  - DSM 7 compliant: run-as=package instead of root (fixes install rejection).
+  - Adds bin/mp-helper with declared cap_sys_admin + cap_sys_chroot for
+    bind mounts and chroot; no arbitrary root shell.
+  - Data moved to the package home/var directory (writable by service user).
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
   - Private rootfs with Python 3.14.7, nginx and supervisor; runs via chroot.
-  - Config, media and browser profile persisted on a user-selected volume.
   - Package Center start/stop/status integration; no Docker dependency.
 """
 
 PRIVILEGE = """{
     "defaults": {
-        "run-as": "root"
+        "run-as": "package"
     },
-    "username": "MoviePilotNative"
+    "username": "MoviePilotNative",
+    "tool": [
+        {
+            "relpath": "bin/mp-helper",
+            "user": "package",
+            "group": "package",
+            "capabilities": "cap_sys_admin,cap_sys_chroot",
+            "permission": "0700"
+        }
+    ]
 }
 """
 
 HELPERS = r'''
 PKG="MoviePilotNative"
-LOG="/var/log/${PKG}.log"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
-PIDFILE="/var/run/${PKG}.pid"
+HELPER="$TARGET/bin/mp-helper"
+RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
+PIDFILE="$RUN_DIR/${PKG}.pid"
+LOG="$RUN_DIR/${PKG}.log"
 
 log() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null
@@ -101,6 +119,10 @@ log() {
 }
 
 find_volume() {
+    if [ -n "${SYNOPKG_PKGDEST_VOL:-}" ]; then
+        printf '%s' "$SYNOPKG_PKGDEST_VOL"
+        return 0
+    fi
     for v in /volume1 /volume2 /volume3 /volume4 /volume5 /volume6 /volume7 /volume8 /volume9 /volume10; do
         if [ -d "$v" ]; then printf '%s' "$v"; return 0; fi
     done
@@ -109,11 +131,18 @@ find_volume() {
 
 load_settings() {
     VOL="$(find_volume)"
-    ROOT="${MP_ROOT:-$VOL/docker/moviepilot-v3}"
+    if [ -n "${SYNOPKG_PKGHOME:-}" ]; then
+        BASE="$SYNOPKG_PKGHOME"
+    elif [ -n "${SYNOPKG_PKGVAR:-}" ]; then
+        BASE="$SYNOPKG_PKGVAR"
+    else
+        BASE="$VOL/docker/moviepilot-v3"
+    fi
+    ROOT="${MP_ROOT:-$BASE/data}"
     CFG="$ROOT/settings.conf"
     CONFIG_DIR="$ROOT/config"
     CORE_DIR="$ROOT/core"
-    MEDIA_DIR="$VOL/media"
+    MEDIA_DIR="$ROOT/media"
     WEB_PORT="3000"
     API_PORT="3001"
     TZ_VALUE="Asia/Shanghai"
@@ -122,18 +151,39 @@ load_settings() {
     fi
 }
 
+check_helper() {
+    if [ ! -x "$HELPER" ]; then
+        echo "ERROR: privilege helper missing: $HELPER" >&2
+        log "ERROR: privilege helper missing"
+        return 1
+    fi
+    return 0
+}
+
+is_mounted() {
+    [ -n "${1:-}" ] || return 1
+    grep -F -q " $1 " /proc/self/mountinfo 2>/dev/null
+}
+
 mount_host() {
     # Bind persistent host directories into the private rootfs.
+    check_helper || return 1
     mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" 2>/dev/null
     mkdir -p "$ROOTFS/config" "$ROOTFS/moviepilot/.cloakbrowser" "$ROOTFS/media" 2>/dev/null
-    mount --bind "$CONFIG_DIR" "$ROOTFS/config" 2>/dev/null || log "WARN: bind config failed"
-    mount --bind "$CORE_DIR" "$ROOTFS/moviepilot/.cloakbrowser" 2>/dev/null || log "WARN: bind core failed"
-    mount --bind "$MEDIA_DIR" "$ROOTFS/media" 2>/dev/null || log "WARN: bind media failed"
+    mkdir -p "$ROOTFS/run/moviepilot" "$ROOTFS/var/log/nginx" "$ROOTFS/var/lib/nginx" 2>/dev/null
+    "$HELPER" mount "$CONFIG_DIR" "$ROOTFS/config" || true
+    "$HELPER" mount "$CORE_DIR" "$ROOTFS/moviepilot/.cloakbrowser" || true
+    "$HELPER" mount "$MEDIA_DIR" "$ROOTFS/media" || true
+    if ! is_mounted "$ROOTFS/config"; then
+        log "ERROR: bind mount failed. Check helper file capabilities."
+        return 1
+    fi
+    return 0
 }
 
 umount_host() {
     for p in "$ROOTFS/media" "$ROOTFS/moviepilot/.cloakbrowser" "$ROOTFS/config"; do
-        mountpoint -q "$p" 2>/dev/null && umount "$p" 2>/dev/null
+        if is_mounted "$p"; then "$HELPER" umount "$p" 2>/dev/null; fi
     done
 }
 
@@ -155,31 +205,35 @@ do_start() {
         log "ERROR: rootfs missing"
         return 1
     fi
-    mount_host
+    mount_host || return 1
 
     # Set up environment inside the chroot via env(1); entrypoint.sh reads these.
     export NGINX_PORT=3000
     export PORT=3001
     export TZ="$TZ_VALUE"
-    export PUID=0
-    export PGID=0
+    export HOME=/home/moviepilot
+    export PUID="$(id -u)"
+    export PGID="$(id -g)"
     export UMASK=000
     export CONFIG_DIR=/config
     export VENV_PATH=/opt/venv
     export LD_PRELOAD=/usr/local/lib/libjemalloc.so
     export MALLOC_CONF="narenas:8,dirty_decay_ms:5000,muzzy_decay_ms:0"
     export MOVIEPILOT_DOCKER_SUPERVISOR=true
+    # Upstream entrypoint/backend assume a root container user. The DSM
+    # service account is non-root; skip gosu and the root-only chown pass.
+    export START_NOGOSU=true
     export MOVIEPILOT_SUPERVISOR_PASSWORD="moviepilot-$(date +%s)"
 
     log "Starting chroot: $ROOTFS"
-    nohup chroot "$ROOTFS" /usr/bin/tini -g -- /entrypoint.sh >> "$LOG" 2>&1 &
+    nohup "$HELPER" chroot "$ROOTFS" /usr/bin/tini -g -- /entrypoint.sh >> "$LOG" 2>&1 &
     _pid=$!
     echo "$_pid" > "$PIDFILE"
 
     _i=0
     while [ "$_i" -lt 30 ]; do
         if running; then
-            if chroot "$ROOTFS" /usr/bin/curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
+            if "$HELPER" chroot "$ROOTFS" /usr/bin/curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
                 log "Started OK. Web: http://<NAS>:${WEB_PORT}  API: ${API_PORT}"
                 return 0
             fi
@@ -266,11 +320,9 @@ main "$@"
 '''
 
 PREINST = r'''#!/bin/sh
-printf '[%s] preinst\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> /var/log/MoviePilotNative.log 2>/dev/null
 exit 0
 '''
 POSTUNINST = r'''#!/bin/sh
-printf '[%s] postuninst (data kept)\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> /var/log/MoviePilotNative.log 2>/dev/null
 exit 0
 '''
 START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative/scripts/start-stop-status start "$@"\n'
@@ -356,6 +408,15 @@ def build() -> None:
             if rel in skip:
                 continue
             tar_add(tf, entry, rel)
+        # capability-enabled helper (DSM chowns/chmods it per conf/privilege)
+        helper = ROOT / "helper" / "mp-helper"
+        if not helper.is_file():
+            raise SystemExit(f"privilege helper missing: {helper}")
+        data = helper.read_bytes()
+        ti = tarfile.TarInfo("bin/mp-helper")
+        ti.size = len(data); ti.mode = 0o700; ti.mtime = 0
+        ti.uid = 0; ti.gid = 0; ti.uname = "root"; ti.gname = "root"
+        tf.addfile(ti, io.BytesIO(data))
         # wrapper CLI
         data = WRAPPER.encode("utf-8")
         ti = tarfile.TarInfo("usr/local/bin/moviepilot")
