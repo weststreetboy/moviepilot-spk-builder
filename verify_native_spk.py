@@ -70,7 +70,7 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pf:
     check("payload proot mode 0755", proot.mode == 0o755)
     with pf.extractfile("bin/proot") as fh:
         check("payload proot is ELF", fh.read(4) == b"\x7fELF")
-    gosu_members = [n for n in pn if n.endswith("/gosu")]
+    gosu_members = [n for n in pn if n.endswith("/gosu") and not pn[n].isdir()]
     check("payload gosu was shimmed", bool(gosu_members))
     for n in gosu_members:
         m = pn[n]
