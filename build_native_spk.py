@@ -257,8 +257,8 @@ do_start() {
     export UMASK=000
     # CONFIG_DIR is the guest path the app writes to. Its host location
     # ($ROOT/config) must survive in a separate variable: r9 exported the guest
-    # value over it, the bind below became "-b /config:/config", and the NAS'
-    # own root-owned /config got mapped into the guest.
+    # value over it, so the bind mapped the NAS' own root-owned /config into the
+    # guest instead of the volume directory.
     _config_host="$CONFIG_DIR"
     if [ -z "$_config_host" ] || [ "$_config_host" = "/config" ]; then
         log "ERROR: host config dir unresolved ($_config_host)"

@@ -47,8 +47,9 @@ with tarfile.open(SPK) as tf:
     check("control script maps persistent dirs", '-b "$_config_host:/config"' in ctl and '-w /' in ctl)
     check("control script keeps the host config path before exporting the guest one",
           '_config_host="$CONFIG_DIR"' in ctl and 'export CONFIG_DIR=/config' in ctl)
+    live = "\n".join(l for l in ctl.splitlines() if not l.strip().startswith("#"))
     check("control script never binds /config onto itself",
-          '-b "$CONFIG_DIR:/config"' not in ctl and '-b /config:/config' not in ctl)
+          '-b "$CONFIG_DIR:/config"' not in live and '-b /config:' not in live)
     check("control script refuses an unresolved host config dir",
           '[ "$_config_host" = "/config" ]' in ctl)
     check("control script logs the host config dir", 'preflight: host-config' in ctl)
