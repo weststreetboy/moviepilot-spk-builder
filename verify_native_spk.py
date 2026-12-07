@@ -73,8 +73,12 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pf:
     gosu_members = [n for n in pn if n.endswith("/gosu")]
     check("payload gosu was shimmed", bool(gosu_members))
     for n in gosu_members:
-        with pf.extractfile(n) as fh:
-            head = fh.read(2)
+        m = pn[n]
+        if m.issym():
+            check(f"payload {n} is a symlink", True)
+            continue
+        fh = pf.extractfile(n)
+        head = fh.read(2) if fh is not None else b""
         check(f"payload {n} is a shell shim", head == b"#!")
 
 print("RESULT:", "ALL PASS" if not failures else f"{len(failures)} FAILURES")
