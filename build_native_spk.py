@@ -33,8 +33,15 @@ NAS's own /etc/passwd, /etc/group and /etc/hosts into the guest, which hides
 the image's "moviepilot" account (r7: groupmod/usermod "does not exist") and
 would let the guest chown the NAS' real /etc/hosts.
 
+Host and guest paths are kept in separate variables. /config, /media and the
+browser profile have a host location (on the volume) and a guest location
+(inside the rootfs); exporting the guest value over the host value makes the
+bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
+/config:/config" mapped the NAS' root-owned /config and the entrypoint died on
+"mkdir: cannot create directory '/config/.cache': Permission denied".
+
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-9.spk
+Output: dist/MoviePilotNative7-3.3.1-10.spk
 """
 from __future__ import annotations
 
@@ -49,10 +56,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-9.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-10.spk"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-9"
+VERSION = "3.3.1-10"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -96,7 +103,17 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-9
+CHANGELOG = """3.3.1-10
+  - Fix r9 startup failure "mkdir: cannot create directory '/config/.cache':
+    Permission denied" (DS1821+, DSM 7, run-as package):
+    start-stop-status exported CONFIG_DIR=/config over the host-side variable
+    of the same name, so the bind became "-b /config:/config" and mapped the
+    NAS' own root-owned /config over the guest config dir. The host path is now
+    kept in _config_host and bound with -b "$_config_host:/config"; the
+    preflight line also prints that host path, so the next regression is one
+    line away.
+  - preflight now shows the real host config dir next to data and rootfs/app.
+3.3.1-9
   - Fix r8 install refusal: DSM 7 rejects third-party packages that request
     run-as=root ("由于MoviePilot以 root 权限运行，因此无法安装"). Back to
     run-as=package with username MoviePilotNative7.
@@ -109,8 +126,8 @@ CHANGELOG = """3.3.1-9
        public, tmp, run, var) and the whole data tree "a+rwX". It needs no
        account lookup, unlike r7's chown to SYNOPKG_PKGUSER which silently
        failed (that is why /config stayed root-owned and unwritable).
-    c) proot runs with -0, so the entrypoint's chown/usermod/passwd rewrites are
-       faked as success instead of failing with EPERM.
+    c) proot runs without -0: faking uid 0 makes nginx believe it may setuid
+       to www-data, which cannot work under ptrace.
   - start-stop-status logs uid/gid and the modes of rootfs/app and the data
     tree before launch, so a permission regression is visible in one line.
   - Fix r6 startup failure: DSM mounts /tmp with noexec, so proot could not
@@ -238,6 +255,17 @@ do_start() {
     export PUID="$(id -u)"
     export PGID="$(id -g)"
     export UMASK=000
+    # CONFIG_DIR is the guest path the app writes to. Its host location
+    # ($ROOT/config) must survive in a separate variable: r9 exported the guest
+    # value over it, the bind below became "-b /config:/config", and the NAS'
+    # own root-owned /config got mapped into the guest.
+    _config_host="$CONFIG_DIR"
+    if [ -z "$_config_host" ] || [ "$_config_host" = "/config" ]; then
+        log "ERROR: host config dir unresolved ($_config_host)"
+        echo "ERROR: host config dir unresolved" >&2
+        return 1
+    fi
+    mkdir -p "$_config_host" 2>/dev/null
     export CONFIG_DIR=/config
     export VENV_PATH=/opt/venv
     export MOVIEPILOT_DOCKER_SUPERVISOR=true
@@ -266,7 +294,8 @@ do_start() {
 
     log "preflight: uid=$_uid gid=$_gid user=$(id -un)"
     log "preflight: rootfs/app $(ls -ld "$ROOTFS/app" 2>&1)"
-    log "preflight: data $(ls -ld "$ROOT" 2>&1) config $(ls -ld "$CONFIG_DIR" 2>&1)"
+    log "preflight: data $(ls -ld "$ROOT" 2>&1)"
+    log "preflight: host-config $_config_host $(ls -ld "$_config_host" 2>&1)"
     log "Starting userspace rootfs via proot: $ROOTFS (tmp=$PROOT_TMP_DIR)"
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.
@@ -275,7 +304,7 @@ do_start() {
         -b /etc/resolv.conf -b /etc/nsswitch.conf -b /etc/localtime \
         -b "$ROOT/etc/passwd:/etc/passwd" \
         -b "$ROOT/etc/group:/etc/group" \
-        -b "$CONFIG_DIR:/config" \
+        -b "$_config_host:/config" \
         -b "$CORE_DIR:/moviepilot/.cloakbrowser" \
         -b "$MEDIA_DIR:/media" \
         -b "$ROOT/tmp:/tmp" \

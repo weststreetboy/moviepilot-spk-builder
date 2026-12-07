@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Byte-level verification of the generated native SPK (r9, proot/no-capability)."""
+"""Byte-level verification of the generated native SPK (r10, proot/no-capability)."""
 import io
 import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-9.spk"
+SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-10.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative7"', 'version="3.3.1-9"',
+    for field in ('package="MoviePilotNative7"', 'version="3.3.1-10"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
@@ -44,7 +44,14 @@ with tarfile.open(SPK) as tf:
     check("control script exports PROOT_TMP_DIR",
           'export PROOT_TMP_DIR="$ROOT/run/proot-tmp"' in ctl)
     check("control script creates proot scratch dir", '"$ROOT/run/proot-tmp"' in ctl and 'chmod 700' in ctl)
-    check("control script maps persistent dirs", '-b "$CONFIG_DIR:/config"' in ctl and '-w /' in ctl)
+    check("control script maps persistent dirs", '-b "$_config_host:/config"' in ctl and '-w /' in ctl)
+    check("control script keeps the host config path before exporting the guest one",
+          '_config_host="$CONFIG_DIR"' in ctl and 'export CONFIG_DIR=/config' in ctl)
+    check("control script never binds /config onto itself",
+          '-b "$CONFIG_DIR:/config"' not in ctl and '-b /config:/config' not in ctl)
+    check("control script refuses an unresolved host config dir",
+          '[ "$_config_host" = "/config" ]' in ctl)
+    check("control script logs the host config dir", 'preflight: host-config' in ctl)
     postinst = tf.extractfile("scripts/postinst").read().decode("utf-8")
     check("postinst creates data tree", '"$ROOT/nginx/lib" "$ROOT/etc"' in postinst)
     check("postinst derives numeric owner from package home",
