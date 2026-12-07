@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-10.spk
+Output: dist/MoviePilotNative7-3.3.1-11.spk
 """
 from __future__ import annotations
 
@@ -56,10 +56,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-10.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-11.spk"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-10"
+VERSION = "3.3.1-11"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -103,7 +103,16 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-10
+CHANGELOG = """3.3.1-11
+  - Fix r10 "service not ready" on a stack that was actually healthy: the start
+    script waited 90s for /health/ready and then killed the process tree while
+    supervisord was up and the backend was in the middle of its database
+    migrations (the 3.0.0 notification-template migration was still running at
+    the moment of the kill). Cold boot is ~100s, so the window is now 240s, a
+    dead proot fails fast, and a slow boot is left running instead of killed.
+  - tini now runs with -s (child subreaper), so supervisord children are reaped
+    instead of warning about zombies.
+3.3.1-10
   - Fix r9 startup failure "mkdir: cannot create directory '/config/.cache':
     Permission denied" (DS1821+, DSM 7, run-as package):
     start-stop-status exported CONFIG_DIR=/config over the host-side variable
@@ -312,21 +321,36 @@ do_start() {
         -b "$ROOT/nginx/log:/var/log/nginx" \
         -b "$ROOT/nginx/lib:/var/lib/nginx" \
         -w / \
-        /usr/bin/tini -g -- /entrypoint.sh >> "$LOG" 2>&1 &
+        /usr/bin/tini -g -s -- /entrypoint.sh >> "$LOG" 2>&1 &
     _pid=$!
     echo "$_pid" > "$PIDFILE"
 
+    # r10 waited 90s and then killed the stack, which was still running the
+    # database migrations (supervisord was up, nginx and the backend were
+    # RUNNING, the 3.0.0 notification-template migration was in flight). Cold
+    # boot needs entrypoint ~30s + backend import + migrations, so the window is
+    # 240s and a slow boot is no longer punished with a kill: that only threw
+    # the work away and started over on the next attempt.
     _i=0
-    while [ "$_i" -lt 45 ]; do
+    while [ "$_i" -lt 80 ]; do
         if running; then
             if curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
                 log "Started OK. Web: http://<NAS>:${WEB_PORT}  API: ${API_PORT}"
                 return 0
             fi
+        else
+            log "ERROR: proot exited during startup. Check $LOG"
+            rm -f "$PIDFILE"
+            return 1
         fi
         _i=$((_i + 1))
-        sleep 2
+        sleep 3
     done
+    if running; then
+        log "WARN: backend still warming up after 240s, left running. Check $LOG"
+        log "WARN: if /health/ready never answers, look for the last migration line"
+        return 0
+    fi
     log "ERROR: service not ready. Check $LOG"
     return 1
 }

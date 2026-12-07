@@ -1,42 +1,36 @@
-# MoviePilot 3.3.1 原生 SPK r10（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r11（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
-## r10 修复：/config 根本没绑到数据目录
+## r11 修复：起得慢，被自己杀了
 
-r9 在真机上装上了、也起来了，但挂在同一处：
-
-```
-mkdir: cannot create directory '/config/.cache': Permission denied
-[ERROR] → 无法创建 CloakBrowser 缓存目录：/config/.browser/cloakbrowser
-ERROR: service not ready
-```
-
-r9 的 preflight 行直接指认了原因——`data` 已经归服务账号（`drwxr-xr-x MoviePilotNative7`），可 `config` 却是 `drwxr-xr-x 7 root root 0 Jan  1  2014 /config`：那是 **NAS 自己的 `/config`**，不是卷上的数据目录。
-
-代码里的错法很典型：`load_settings` 把 `CONFIG_DIR` 设为宿主路径 `$ROOT/config`，`do_start` 后面又为了给 guest 传环境变量写了 `export CONFIG_DIR=/config`，于是绑定语句变成 `-b /config:/config`——把 NAS 根下的 `/config` 映射进了 guest。r7 的 `chown: invalid user` 掩盖了它，r9 修好 chown 之后它才浮出来。
-
-r10 把两个语义拆开：宿主路径留在 `_config_host`，`CONFIG_DIR` 只作为 guest 的 `/config` 导出；绑定改为 `-b "$_config_host:/config"`，并在宿主路径解析异常（为空或等于 `/config`）时直接报错退出。preflight 现在多打一行真实宿主路径：
+r10 其实已经把整套东西跑起来了——真机日志里能看到：
 
 ```
-preflight: host-config /volume1/@apphome/MoviePilotNative7/data/config drwxr-xr-x ...
+INFO: supervisord started with pid 4015
+INFO success: moviepilot-nginx entered RUNNING state
+INFO success: moviepilot-backend entered RUNNING state
+INFO:    [moviepilot] lifecycle - 启动文件日志完成，耗时=1.99ms
+INFO:    4dadad1d161a_3_0_0.py - 即将使用 V3 默认通知模板覆盖用户现有通知模板…
+[2026-12-07 16:11:08] ERROR: service not ready
 ```
+
+后端正在跑数据库迁移（3.0.0 通知模板那一步），而控制脚本只给了 90 秒，超时就把整棵进程树杀了。冷启动实际约 100 秒（entrypoint 的 CloakBrowser 预检 30 秒 + 后端装配 + 迁移），每次都被打断、下次重头再来，永远走不完。
+
+r11 的改动：
+
+- 健康检查窗口 90s → **240s**（80 次 × 3s）；
+- proot 真死了立刻失败（`proot exited during startup`），不再空等；
+- 240s 还没 ready 就**保留进程不再杀**，只写一行 `WARN: backend still warming up after 240s`，让迁移能跑完；
+- tini 加 `-s`（child subreaper），supervisord 的子进程会被回收，不再出现 zombie 警告。
+
+## 沿用 r10 的路径拆分（r9 绑定错到 NAS 的 /config）
+
+`load_settings` 的 `CONFIG_DIR` 是宿主路径，`do_start` 又把它覆盖成 guest 的 `/config`，导致绑定变成 `-b /config:/config`——映射的是 NAS 根目录下那个 root 所有的系统目录。r10 起宿主路径保存在 `_config_host`，绑定用 `-b "$_config_host:/config"`，preflight 会打出真实宿主路径。
 
 ## 沿用 r9 的权限模型（DSM 不允许三方套件 root）
 
-r8 打出的包在套件中心被直接拦下：
-
-```
-由于MoviePilot以 root 权限运行，因此无法安装。具有 root 权限的套件可能会以 root
-用户身份执行命令，并危害系统安全。请联系套件开发人员以更改套件的权限设置。
-```
-
-所以仍然是 `run-as: package`，靠四件事让官方 root 容器的 entrypoint 在非 root 下成立：
-
-1. **数据与 rootfs 归属**：`postinst` 以 root 运行，从 `$SYNOPKG_PKGHOME` 取**数字** uid/gid（不做账号名查找），把 `data` 树和 rootfs 里需要写的位置（`app`、`etc`、`home`、`opt`、`public`、`tmp`、`run`、`var`）chown 过去；取不到归属时退回 `chmod -R a+rwX`。
-2. **guest 里的 moviepilot 账号**：`start-stop-status` 每次启动生成私有 `passwd`/`group`，把 `moviepilot` 映射到服务账号自己的 uid/gid 并绑定覆盖 guest 的同名文件。entrypoint 的 `chown moviepilot:moviepilot` 于是变成“给自己 chown”。
-3. **gosu 垫片**：构建时把 rootfs 里的 `gosu` 换成 shell 垫片（`shift; exec "$@"`）。
-4. **proot 不用 `-R`、也不加 `-0`**：`-R` 会把 NAS 的 `/etc/passwd`、`/etc/group`、`/etc/hosts` 绑进 guest；`-0` 会伪造 uid 0，让 nginx 以为自己能 setuid 到 www-data。改用 `-r` + 显式绑定。
+仍是 `run-as: package`：`postinst` 用数字 uid/gid chown 数据与 rootfs 可写子树；每次启动生成私有 `passwd`/`group` 把 `moviepilot` 映射到服务账号；rootfs 里的 `gosu` 替换成 shell 垫片；proot 用 `-r` + 显式绑定，不用 `-R`、不用 `-0`。
 
 ## 特点
 
@@ -46,9 +40,9 @@ r8 打出的包在套件中心被直接拦下：
 
 ## 安装
 
-1. 下载 `MoviePilotNative7-3.3.1-10.spk`
+1. 下载 `MoviePilotNative7-3.3.1-11.spk`
 2. 卸载旧版（权限模型变过，不建议原地升级），再手动安装该 SPK
-3. 访问 `http://<NAS>:3000` 初始化管理员
+3. 首次启动会跑数据库迁移，**要等 1~2 分钟**，期间页面打不开是正常的
 
 一键命令（SSH，会自动备份 data 并卸载旧版本）：
 
@@ -65,13 +59,13 @@ sudo curl -fsSL -o /tmp/install-mp.sh https://raw.githubusercontent.com/weststre
 出问题时先看这几行：
 
 ```bash
-sudo grep -E 'preflight|postinst: |Started OK|ERROR' /var/packages/MoviePilotNative7/var/MoviePilotNative7.log | tail -40
+sudo grep -E 'preflight|postinst: |Started OK|WARN|ERROR' /var/packages/MoviePilotNative7/var/MoviePilotNative7.log | tail -20
 ```
 
 ## 校验
 
-GitHub Actions 云端执行 60+ 项字节级校验，新增三条针对本次回归的断言：绑定必须是 `-b "$_config_host:/config"`、控制脚本里不允许出现 `-b "$CONFIG_DIR:/config"`、必须保留 `_config_host="$CONFIG_DIR"` 的取值与 `/config` 兜底判断。其余仍包括 `run-as=package` + `username`、无 `tool` 段、无 `cap_*`、不用 `-R` / `-0`、私有 passwd/group、`gosu` 垫片、`bin/proot` 为 ELF 且 0755、脚本权限正确。
+GitHub Actions 云端执行 65+ 项字节级校验；本轮新增四项：健康窗口必须是 80 次循环、必须保留 `left running` 的慢启动分支、`proot exited during startup` 快速失败分支存在、tini 带 `-s`。原有断言仍覆盖 `run-as=package` + `username`、无 `tool` 段、无 `cap_*`、绑定走 `_config_host`、不用 `-R` / `-0`、私有 passwd/group、`gosu` 垫片、`bin/proot` 为 ELF 且 0755、脚本权限正确。
 
 ## 说明
 
-本机无 DS1821+ 真机；proot 依赖 `ptrace`，对自身子进程附加在标准 Linux 内核下允许执行。r1–r9 包均已废弃，勿再使用。
+本机无 DS1821+ 真机；proot 依赖 `ptrace`，对自身子进程附加在标准 Linux 内核下允许执行。r1–r10 包均已废弃，勿再使用。

@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-10.spk"
+SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-11.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative7"', 'version="3.3.1-10"',
+    for field in ('package="MoviePilotNative7"', 'version="3.3.1-11"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
@@ -53,6 +53,10 @@ with tarfile.open(SPK) as tf:
     check("control script refuses an unresolved host config dir",
           '[ "$_config_host" = "/config" ]' in ctl)
     check("control script logs the host config dir", 'preflight: host-config' in ctl)
+    check("control script waits 240s for cold boot", 'while [ "$_i" -lt 80 ]' in ctl)
+    check("control script does not kill a slow boot", 'left running' in ctl)
+    check("control script fails fast on a dead proot", 'proot exited during startup' in ctl)
+    check("tini is a child subreaper", '/usr/bin/tini -g -s -- /entrypoint.sh' in ctl)
     postinst = tf.extractfile("scripts/postinst").read().decode("utf-8")
     check("postinst creates data tree", '"$ROOT/nginx/lib" "$ROOT/etc"' in postinst)
     check("postinst derives numeric owner from package home",
