@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-11.spk
+Output: dist/MoviePilotNative7-3.3.1-12.spk
 """
 from __future__ import annotations
 
@@ -56,10 +56,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-11.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-12.spk"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-11"
+VERSION = "3.3.1-12"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -103,7 +103,18 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-11
+CHANGELOG = """3.3.1-12
+  - Fix the backend crash loop "table _alembic_tmp_transferpending already
+    exists": r10 killed the backend in the middle of an Alembic batch migration,
+    which left the scratch table _alembic_tmp_transferpending behind in
+    /config/user.db. Every later start then failed at that migration, the
+    backend exited with status 3, supervisord respawned it, 3001 never opened
+    and the UI stayed on "正在启动" (DS1821+, 17:17).
+    start-stop-status now runs a small helper before launch, inside the same
+    rootfs, that drops leftover _alembic_tmp_* tables from user.db. Those
+    tables only exist while a batch migration runs, so dropping them is what
+    lets the interrupted migration re-run.
+3.3.1-11
   - Fix r10 "service not ready" on a stack that was actually healthy: the start
     script waited 90s for /health/ready and then killed the process tree while
     supervisord was up and the backend was in the middle of its database
@@ -305,6 +316,36 @@ do_start() {
     log "preflight: rootfs/app $(ls -ld "$ROOTFS/app" 2>&1)"
     log "preflight: data $(ls -ld "$ROOT" 2>&1)"
     log "preflight: host-config $_config_host $(ls -ld "$_config_host" 2>&1)"
+    # An interrupted first boot leaves SQLite scratch tables behind (an Alembic
+    # batch migration creates _alembic_tmp_<table> and drops it on success). The
+    # next start then dies with
+    #   sqlite3.OperationalError: table _alembic_tmp_transferpending already exists
+    # and the backend respawns in a loop, so nginx answers but 3001 never opens
+    # and the UI sits on "正在启动" forever. Drop those scratch tables before
+    # launch: nothing else uses the database at this point.
+    if [ -f "$_config_host/user.db" ]; then
+        mkdir -p "$ROOT/tools"
+        cat > "$ROOT/tools/heal_db.py" <<'HEALDBEOF'
+import sqlite3
+
+con = sqlite3.connect("/config/user.db")
+con.execute("PRAGMA journal_mode=WAL")
+rows = [r[0] for r in con.execute(
+    "select name from sqlite_master where type='table' and name like '_alembic_tmp_%'")]
+for name in rows:
+    con.execute('DROP TABLE IF EXISTS "%s"' % name)
+con.commit()
+con.close()
+print("heal_db: dropped %d stale alembic scratch table(s): %s" % (len(rows), rows))
+HEALDBEOF
+        chmod 644 "$ROOT/tools/heal_db.py" 2>/dev/null
+        log "heal_db: checking $_config_host/user.db for stale alembic tables"
+        "$PROOT" --kill-on-exit -r "$ROOTFS" -w / \
+            -b /dev -b /proc \
+            -b "$_config_host:/config" \
+            -b "$ROOT/tools/heal_db.py:/heal_db.py" \
+            /opt/venv/bin/python /heal_db.py >> "$LOG" 2>&1 || log "heal_db: skipped (helper failed)"
+    fi
     log "Starting userspace rootfs via proot: $ROOTFS (tmp=$PROOT_TMP_DIR)"
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.

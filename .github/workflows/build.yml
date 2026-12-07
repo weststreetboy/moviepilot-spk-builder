@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.1-native-r11 >/dev/null 2>&1 && gh release delete v3.3.1-native-r11 -y || true
-          gh release create v3.3.1-native-r11 \
-            dist/MoviePilotNative7-3.3.1-11.spk \
-            --title "MoviePilot 3.3.1 native SPK r10 (DS1821+, DSM 7, run-as package, host/guest path split)" \
+          gh release view v3.3.1-native-r12 >/dev/null 2>&1 && gh release delete v3.3.1-native-r12 -y || true
+          gh release create v3.3.1-native-r12 \
+            dist/MoviePilotNative7-3.3.1-12.spk \
+            --title "MoviePilot 3.3.1 native SPK r12 (DS1821+, DSM 7, run-as package, alembic self-heal)" \
             --notes-file RELEASE_NOTES.md
