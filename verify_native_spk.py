@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Byte-level verification of the generated native SPK (r8, proot/no-capability)."""
+"""Byte-level verification of the generated native SPK (r9, proot/no-capability)."""
 import io
 import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-8.spk"
+SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-9.spk"
 
 failures = []
 def check(name, cond):
@@ -22,20 +22,24 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative7"', 'version="3.3.1-8"',
+    for field in ('package="MoviePilotNative7"', 'version="3.3.1-9"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
         check(f"INFO {field}", field in info)
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
-    check("privilege run-as root", '"run-as": "root"' in privilege)
-    check("privilege has no package username", '"username"' not in privilege)
+    check("privilege run-as package", '"run-as": "package"' in privilege)
+    check("privilege has no root declaration", '"run-as": "root"' not in privilege)
+    check("privilege declares username", '"username": "MoviePilotNative7"' in privilege)
     check("privilege has no tool entries", '"tool"' not in privilege)
     check("privilege has no capabilities", "cap_" not in privilege)
     check("privilege has no helper reference", "mp-helper" not in privilege)
     ctl = tf.extractfile("scripts/start-stop-status").read().decode("utf-8")
     check("control script launches proot", 'nohup "$PROOT" --kill-on-exit -r "$ROOTFS"' in ctl)
     check("control script does not use -R bindings", '-R "$ROOTFS"' not in ctl)
-    check("control script keeps host passwd out of the guest",
-          '/etc/passwd' not in ctl.split('nohup "$PROOT"')[1].split('&')[0])
+    check("control script does not fake uid 0", '"$PROOT" -0' not in ctl)
+    check("control script maps moviepilot to the service account",
+          '-b "$ROOT/etc/passwd:/etc/passwd"' in ctl and '-b "$ROOT/etc/group:/etc/group"' in ctl)
+    check("control script writes a private moviepilot entry", 'moviepilot:x:%s:%s' in ctl)
+    check("control script logs preflight uid", 'log "preflight: uid=$_uid' in ctl)
     check("control script has no ambiguous -k flag", " -k " not in ctl)
     check("control script exports PROOT_TMP_DIR",
           'export PROOT_TMP_DIR="$ROOT/run/proot-tmp"' in ctl)
@@ -43,7 +47,9 @@ with tarfile.open(SPK) as tf:
     check("control script maps persistent dirs", '-b "$CONFIG_DIR:/config"' in ctl and '-w /' in ctl)
     postinst = tf.extractfile("scripts/postinst").read().decode("utf-8")
     check("postinst creates data tree", '"$ROOT/nginx/lib" "$ROOT/etc"' in postinst)
-    check("postinst does not delegate ownership", 'SYNOPKG_PKGUSER' not in postinst)
+    check("postinst derives numeric owner from package home",
+          'stat -c \'%u:%g\' "${SYNOPKG_PKGHOME' in postinst)
+    check("postinst has chmod fallback", 'chmod -R a+rwX' in postinst)
     check("control script has no chroot", "chroot " not in ctl)
     check("control script has no helper", "mp-helper" not in ctl)
     for n, m in names.items():
@@ -64,6 +70,12 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pf:
     check("payload proot mode 0755", proot.mode == 0o755)
     with pf.extractfile("bin/proot") as fh:
         check("payload proot is ELF", fh.read(4) == b"\x7fELF")
+    gosu_members = [n for n in pn if n.endswith("/gosu")]
+    check("payload gosu was shimmed", bool(gosu_members))
+    for n in gosu_members:
+        with pf.extractfile(n) as fh:
+            head = fh.read(2)
+        check(f"payload {n} is a shell shim", head == b"#!")
 
 print("RESULT:", "ALL PASS" if not failures else f"{len(failures)} FAILURES")
 raise SystemExit(1 if failures else 0)

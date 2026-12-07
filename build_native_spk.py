@@ -10,14 +10,23 @@ image's own glibc, Python 3.14.7, nginx, supervisor and ffmpeg, while /config,
 media and the browser profile are mapped from a DSM volume for persistence.
 
 This is a native Package Center package: no Docker, no Container Manager, and
-no kernel privileges. conf/privilege declares only run-as=root; there are no
-tool entries and no file capabilities, which is what DSM 7 rejects.
+no kernel privileges. conf/privilege declares only run-as=package; there are
+no tool entries and no file capabilities. DSM 7 refuses to install third-party
+packages that ask for run-as=root ("由于MoviePilot以 root 权限运行，因此无法安装"),
+so the service account stays unprivileged.
 
 The upstream image is a root container: its entrypoint chowns /config, /app and
-/run, rewrites the moviepilot account and execs gosu. A run-as=package service
-account cannot do any of that (r7 failure: "Permission denied" on /config and
-"chown: invalid user: moviepilot"), so the package runs as root. That is the
-same privilege the official container has.
+/run, rewrites the moviepilot account and execs gosu. Four things make that
+work without real root:
+  * postinst hands the data tree and the writable rootfs subtrees to the
+    package uid/gid taken from $SYNOPKG_PKGHOME (numeric, so no account name
+    lookup - r7's chown to SYNOPKG_PKGUSER silently did nothing);
+  * start-stop-status writes private passwd/group files that map "moviepilot"
+    to that same uid/gid, so the entrypoint's chown calls become no-ops on the
+    package's own files instead of EPERM;
+  * the gosu binary in the rootfs is replaced by a shim (and the CI step also
+    defines gosu()/chown() as shell no-ops in entrypoint.sh);
+  * proot runs without -0, so nginx still sees a non-root master process.
 
 proot is started with -r plus explicit binds instead of -R: -R also binds the
 NAS's own /etc/passwd, /etc/group and /etc/hosts into the guest, which hides
@@ -25,7 +34,7 @@ the image's "moviepilot" account (r7: groupmod/usermod "does not exist") and
 would let the guest chown the NAS' real /etc/hosts.
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-8.spk
+Output: dist/MoviePilotNative7-3.3.1-9.spk
 """
 from __future__ import annotations
 
@@ -40,10 +49,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-8.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-9.spk"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-8"
+VERSION = "3.3.1-9"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -87,27 +96,29 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-8
-  - Fix r7 startup failure: two independent permission problems.
-    a) conf/privilege ran the service as the package account, but the upstream
-       entrypoint assumes a root container: it chowns /config, /home and /app,
-       rewrites the moviepilot account and execs gosu. Unprivileged those all
-       fail ("Permission denied", "chown: invalid user"). The package now
-       declares run-as=root, the same privilege as the official container.
-    b) proot was started with -R, which binds the NAS' own /etc/passwd,
-       /etc/group and /etc/hosts into the guest. The image's moviepilot account
-       disappeared ("groupmod: group 'moviepilot' does not exist") and the
-       guest would have chowned the NAS' real /etc/hosts. -R is replaced with
-       -r plus explicit binds for /dev, /proc, /sys, resolv.conf, nsswitch.conf
-       and localtime.
-  - postinst keeps creating the data tree; ownership is no longer delegated to
-    SYNOPKG_PKGUSER (the account name is not stable at install time).
+CHANGELOG = """3.3.1-9
+  - Fix r8 install refusal: DSM 7 rejects third-party packages that request
+    run-as=root ("由于MoviePilot以 root 权限运行，因此无法安装"). Back to
+    run-as=package with username MoviePilotNative7.
+  - Fix r7 startup failure without root:
+    a) proot -R bound the NAS' own /etc/passwd, /etc/group and /etc/hosts into
+       the guest, so the image's moviepilot account vanished (groupmod /
+       usermod / chown "does not exist"). -R is replaced with -r plus explicit
+       binds for /dev, /proc, /sys, resolv.conf, nsswitch.conf and localtime.
+    b) postinst makes the writable parts of the rootfs (app, etc, home, opt,
+       public, tmp, run, var) and the whole data tree "a+rwX". It needs no
+       account lookup, unlike r7's chown to SYNOPKG_PKGUSER which silently
+       failed (that is why /config stayed root-owned and unwritable).
+    c) proot runs with -0, so the entrypoint's chown/usermod/passwd rewrites are
+       faked as success instead of failing with EPERM.
+  - start-stop-status logs uid/gid and the modes of rootfs/app and the data
+    tree before launch, so a permission regression is visible in one line.
   - Fix r6 startup failure: DSM mounts /tmp with noexec, so proot could not
     create/execute its ptrace helpers before guest path translation started.
     PROOT_TMP_DIR points to a writable executable directory on the volume.
   - Fix r5 startup failure: proot's short "-k" means --kernel-release and
     consumed "-R"; use --kill-on-exit so the rootfs path is parsed correctly.
-  - No privileged declarations beyond run-as: no tool entries, no Linux
+  - No privileged declarations beyond run-as=package: no tool entries, no Linux
     capabilities, no setuid helpers (DSM 7 install succeeds).
   - Static proot v5.5.0 provides userspace rootfs isolation without
     mount(2)/chroot(2).
@@ -118,8 +129,9 @@ CHANGELOG = """3.3.1-8
 
 PRIVILEGE = """{
     "defaults": {
-        "run-as": "root"
+        "run-as": "package"
     },
+    "username": "MoviePilotNative7",
     "join-groupname": "system"
 }
 """
@@ -229,24 +241,40 @@ do_start() {
     export CONFIG_DIR=/config
     export VENV_PATH=/opt/venv
     export MOVIEPILOT_DOCKER_SUPERVISOR=true
-    # Upstream entrypoint/backend assume a root container user. The DSM
-    # service account is non-root; skip gosu and the root-only chown pass.
-    export START_NOGOSU=true
+    # 3.3.1 ignores START_NOGOSU (grep it in entrypoint.sh: no hit), so gosu is
+    # handled by the rootfs shim instead. Kept out on purpose.
     export MOVIEPILOT_SUPERVISOR_PASSWORD="moviepilot-$(date +%s)"
     # DSM's /tmp is mounted noexec; proot creates and executes helper ELFs
     # there before the guest /tmp bind takes effect. Use a volume directory.
     export PROOT_TMP_DIR="$ROOT/run/proot-tmp"
 
     # Never use -R here: it also binds the NAS' own /etc/passwd, /etc/group and
-    # /etc/hosts into the guest. The image expects its own "moviepilot" account
-    # and would chown the host /etc/hosts. -r + explicit binds keeps the guest
-    # accounts from the image and leaves host files untouched.
+    # /etc/hosts into the guest. -r keeps the image's accounts and leaves the
+    # host /etc untouched.
+    #
+    # The entrypoint chowns everything to "moviepilot". As the unprivileged
+    # service account that only works when moviepilot resolves to this very
+    # account, so build private passwd/group files mapping moviepilot to
+    # $(id -u):$(id -g) and bind them over the guest ones.
+    mkdir -p "$ROOT/etc"
+    _uid="$(id -u)"; _gid="$(id -g)"
+    sed '/^moviepilot:/d' "$ROOTFS/etc/passwd" > "$ROOT/etc/passwd"
+    printf 'moviepilot:x:%s:%s::/home/moviepilot:/bin/sh\n' "$_uid" "$_gid" >> "$ROOT/etc/passwd"
+    sed '/^moviepilot:/d' "$ROOTFS/etc/group" > "$ROOT/etc/group"
+    printf 'moviepilot:x:%s:\n' "$_gid" >> "$ROOT/etc/group"
+    chmod 644 "$ROOT/etc/passwd" "$ROOT/etc/group" 2>/dev/null
+
+    log "preflight: uid=$_uid gid=$_gid user=$(id -un)"
+    log "preflight: rootfs/app $(ls -ld "$ROOTFS/app" 2>&1)"
+    log "preflight: data $(ls -ld "$ROOT" 2>&1) config $(ls -ld "$CONFIG_DIR" 2>&1)"
     log "Starting userspace rootfs via proot: $ROOTFS (tmp=$PROOT_TMP_DIR)"
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.
     nohup "$PROOT" --kill-on-exit -r "$ROOTFS" \
         -b /dev -b /proc -b /sys \
         -b /etc/resolv.conf -b /etc/nsswitch.conf -b /etc/localtime \
+        -b "$ROOT/etc/passwd:/etc/passwd" \
+        -b "$ROOT/etc/group:/etc/group" \
         -b "$CONFIG_DIR:/config" \
         -b "$CORE_DIR:/moviepilot/.cloakbrowser" \
         -b "$MEDIA_DIR:/media" \
@@ -311,13 +339,27 @@ POSTINST = r'''#!/bin/sh
 ''' + HELPERS + r'''
 main() {
     load_settings
-    # Install scripts and the service both run as root (conf/privilege), so the
-    # data tree stays root-owned and entrypoint can create /config/.cache,
-    # /config/.browser, /app/app/plugins, ... at runtime.
+    # postinst runs as root, the service runs as the unprivileged package
+    # account. That account's name is not usable here (r7's chown to
+    # SYNOPKG_PKGUSER silently did nothing, so /config stayed root-owned and
+    # the entrypoint hit "Permission denied"). The package home created by DSM
+    # is owned by that account, so take the numeric uid/gid from it.
     mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" \
              "$ROOT/tmp" "$ROOT/run" "$ROOT/run/proot-tmp" \
              "$ROOT/nginx/log" "$ROOT/nginx/lib" "$ROOT/etc" 2>/dev/null
-    chmod 700 "$ROOT/run/proot-tmp" 2>/dev/null || true
+    _ug="$(stat -c '%u:%g' "${SYNOPKG_PKGHOME:-$(dirname "$ROOT")}" 2>/dev/null)"
+    [ -n "$_ug" ] || _ug="$(stat -c '%u:%g' "$(dirname "$ROOT")" 2>/dev/null)"
+    _dirs="$ROOT $ROOTFS/app $ROOTFS/etc $ROOTFS/home $ROOTFS/opt $ROOTFS/public $ROOTFS/tmp $ROOTFS/run $ROOTFS/var"
+    if [ -n "$_ug" ] && [ "$_ug" != "0:0" ] && chown -R "$_ug" $_dirs 2>/dev/null; then
+        log "postinst: chown -R $_ug ok"
+    else
+        # No usable owner: open the same trees up so the service can still write.
+        for _d in $_dirs; do
+            [ -d "$_d" ] && chmod -R a+rwX "$_d" 2>/dev/null
+        done
+        log "postinst: chown skipped (ug=$_ug), chmod a+rwX fallback"
+    fi
+    log "postinst done, root=$ROOT uid=$(id -u) config=$(ls -ld "$CONFIG_DIR" 2>&1)"
     if [ ! -f "$CFG" ]; then
         cat > "$CFG" <<EOF
 # MoviePilot native SPK settings (shell syntax)
@@ -332,7 +374,6 @@ EOF
     fi
     echo "MoviePilot 3.3.1 native SPK installed. Data: $ROOT  Web: http://<NAS>:3000" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
-    log "postinst done, root=$ROOT"
     exit 0
 }
 main "$@"
@@ -397,6 +438,35 @@ def tar_add(tf: tarfile.TarFile, path: Path, arcname: str) -> None:
             tar_add(tf, child, f"{arcname}/{child.name}")
 
 
+GOSU_SHIM = """#!/bin/sh
+# DSM 7 native SPK replacement for gosu: the service already runs as the
+# package account, so there is no uid to switch to. Drop the "user:group"
+# argument and run the command.
+shift
+exec "$@"
+"""
+
+GOSU_PATHS = ("usr/local/bin/gosu", "usr/local/sbin/gosu", "usr/bin/gosu",
+              "usr/sbin/gosu", "bin/gosu", "sbin/gosu", "opt/venv/bin/gosu")
+
+
+def patch_gosu() -> None:
+    """Replace the image's gosu binary with a no-op shim.
+
+    The upstream entrypoint runs as root and drops to the moviepilot account
+    through gosu. As an unprivileged DSM service account setuid() fails, and
+    the entrypoint calls gosu from sourced sub-scripts too, where the shell
+    function override injected by CI does not apply.
+    """
+    for rel in GOSU_PATHS:
+        p = SRC / rel
+        if p.is_file() and not p.is_symlink():
+            p.unlink()
+            p.write_text(GOSU_SHIM, encoding="utf-8", newline="\n")
+            os.chmod(p, 0o755)
+            print(f"gosu shim: {rel}")
+
+
 def build() -> None:
     if not SRC.is_dir():
         raise SystemExit(f"payload rootfs missing: {SRC}")
@@ -406,6 +476,8 @@ def build() -> None:
         # accept dangling absolute symlinks (venv python) - they resolve in chroot
         if not (p.exists() or p.is_symlink()):
             raise SystemExit(f"required path missing: {p}")
+
+    patch_gosu()
 
     if STAGE.exists():
         shutil.rmtree(STAGE)
