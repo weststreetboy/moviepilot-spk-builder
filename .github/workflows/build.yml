@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.1-native-r7 >/dev/null 2>&1 && gh release delete v3.3.1-native-r7 -y || true
-          gh release create v3.3.1-native-r7 \
-            dist/MoviePilotNative7-3.3.1-7.spk \
-            --title "MoviePilot 3.3.1 native SPK r7 (DS1821+, DSM 7, /config permission fix)" \
+          gh release view v3.3.1-native-r8 >/dev/null 2>&1 && gh release delete v3.3.1-native-r8 -y || true
+          gh release create v3.3.1-native-r8 \
+            dist/MoviePilotNative7-3.3.1-8.spk \
+            --title "MoviePilot 3.3.1 native SPK r8 (DS1821+, DSM 7, proot -R / service account fix)" \
             --notes-file RELEASE_NOTES.md

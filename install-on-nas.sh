@@ -3,8 +3,8 @@
 # 用法: sudo sh install-on-nas.sh
 set -eu
 
-RELEASE="v3.3.1-native-r7"
-FILE="MoviePilotNative7-3.3.1-6.spk"
+RELEASE="v3.3.1-native-r8"
+FILE="MoviePilotNative7-3.3.1-8.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 
@@ -18,9 +18,13 @@ echo "==> 校验 SPK 结构 (tar)"
 tar -tf "$DEST" >/dev/null
 echo "    OK: 有效 SPK 归档"
 
-echo "==> 清理已安装但启动失败的 r6 套件（配置目录权限问题，无有效数据）"
-synopkg stop MoviePilotNative6 >/dev/null 2>&1 || true
-synopkg uninstall MoviePilotNative6 >/dev/null 2>&1 || true
+echo "==> 归档 r7 数据（若有），并按新的权限模型干净重装"
+if [ -d /var/packages/MoviePilotNative7 ] && [ ! -d /var/packages/MoviePilotNative7/home/data.backup-r7 ]; then
+    cp -a /var/packages/MoviePilotNative7/home/data \
+          /var/packages/MoviePilotNative7/home/data.backup-r7 2>/dev/null || true
+fi
+synopkg stop MoviePilotNative7 >/dev/null 2>&1 || true
+synopkg uninstall MoviePilotNative7 >/dev/null 2>&1 || true
 
 echo "==> 安装套件"
 synopkg install "$DEST"

@@ -10,11 +10,22 @@ image's own glibc, Python 3.14.7, nginx, supervisor and ffmpeg, while /config,
 media and the browser profile are mapped from a DSM volume for persistence.
 
 This is a native Package Center package: no Docker, no Container Manager, and
-no kernel privileges. conf/privilege declares only run-as=package; there are
-no tool entries and no file capabilities, which is what DSM 7 rejects.
+no kernel privileges. conf/privilege declares only run-as=root; there are no
+tool entries and no file capabilities, which is what DSM 7 rejects.
+
+The upstream image is a root container: its entrypoint chowns /config, /app and
+/run, rewrites the moviepilot account and execs gosu. A run-as=package service
+account cannot do any of that (r7 failure: "Permission denied" on /config and
+"chown: invalid user: moviepilot"), so the package runs as root. That is the
+same privilege the official container has.
+
+proot is started with -r plus explicit binds instead of -R: -R also binds the
+NAS's own /etc/passwd, /etc/group and /etc/hosts into the guest, which hides
+the image's "moviepilot" account (r7: groupmod/usermod "does not exist") and
+would let the guest chown the NAS' real /etc/hosts.
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-7.spk
+Output: dist/MoviePilotNative7-3.3.1-8.spk
 """
 from __future__ import annotations
 
@@ -29,10 +40,10 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-7.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-8.spk"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-7"
+VERSION = "3.3.1-8"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -76,20 +87,30 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-7
-  - Fix r6 startup failure: DSM install scripts run as root, so the data
-    directory was owned by root while the service runs as the package user;
-    entrypoint failed to create /config/.cache and /config/.browser.
-    postinst now chowns the data tree to SYNOPKG_PKGUSER so it is writable.
-  - Fix r5 startup failure: DSM mounts /tmp with noexec, so proot could not
+CHANGELOG = """3.3.1-8
+  - Fix r7 startup failure: two independent permission problems.
+    a) conf/privilege ran the service as the package account, but the upstream
+       entrypoint assumes a root container: it chowns /config, /home and /app,
+       rewrites the moviepilot account and execs gosu. Unprivileged those all
+       fail ("Permission denied", "chown: invalid user"). The package now
+       declares run-as=root, the same privilege as the official container.
+    b) proot was started with -R, which binds the NAS' own /etc/passwd,
+       /etc/group and /etc/hosts into the guest. The image's moviepilot account
+       disappeared ("groupmod: group 'moviepilot' does not exist") and the
+       guest would have chowned the NAS' real /etc/hosts. -R is replaced with
+       -r plus explicit binds for /dev, /proc, /sys, resolv.conf, nsswitch.conf
+       and localtime.
+  - postinst keeps creating the data tree; ownership is no longer delegated to
+    SYNOPKG_PKGUSER (the account name is not stable at install time).
+  - Fix r6 startup failure: DSM mounts /tmp with noexec, so proot could not
     create/execute its ptrace helpers before guest path translation started.
     PROOT_TMP_DIR points to a writable executable directory on the volume.
-  - Fix r4 startup failure: proot's short "-k" means --kernel-release and
+  - Fix r5 startup failure: proot's short "-k" means --kernel-release and
     consumed "-R"; use --kill-on-exit so the rootfs path is parsed correctly.
-  - No privileged declarations: conf/privilege has only run-as=package, no
-    tool entries and no Linux capabilities (DSM 7 install succeeds).
+  - No privileged declarations beyond run-as: no tool entries, no Linux
+    capabilities, no setuid helpers (DSM 7 install succeeds).
   - Static proot v5.5.0 provides userspace rootfs isolation without
-    mount(2)/chroot(2); works with an unprivileged service user.
+    mount(2)/chroot(2).
   - Package ID is MoviePilotNative7 (fresh install, no stale DSM state).
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
@@ -97,9 +118,9 @@ CHANGELOG = """3.3.1-7
 
 PRIVILEGE = """{
     "defaults": {
-        "run-as": "package"
+        "run-as": "root"
     },
-    "username": "MoviePilotNative7"
+    "join-groupname": "system"
 }
 """
 
@@ -216,10 +237,16 @@ do_start() {
     # there before the guest /tmp bind takes effect. Use a volume directory.
     export PROOT_TMP_DIR="$ROOT/run/proot-tmp"
 
+    # Never use -R here: it also binds the NAS' own /etc/passwd, /etc/group and
+    # /etc/hosts into the guest. The image expects its own "moviepilot" account
+    # and would chown the host /etc/hosts. -r + explicit binds keeps the guest
+    # accounts from the image and leaves host files untouched.
     log "Starting userspace rootfs via proot: $ROOTFS (tmp=$PROOT_TMP_DIR)"
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.
-    nohup "$PROOT" --kill-on-exit -R "$ROOTFS" \
+    nohup "$PROOT" --kill-on-exit -r "$ROOTFS" \
+        -b /dev -b /proc -b /sys \
+        -b /etc/resolv.conf -b /etc/nsswitch.conf -b /etc/localtime \
         -b "$CONFIG_DIR:/config" \
         -b "$CORE_DIR:/moviepilot/.cloakbrowser" \
         -b "$MEDIA_DIR:/media" \
@@ -284,15 +311,13 @@ POSTINST = r'''#!/bin/sh
 ''' + HELPERS + r'''
 main() {
     load_settings
-    # DSM install scripts run as root, but the service runs as the package
-    # user (conf/privilege). Hand the data tree to that user so entrypoint
-    # can create /config/.cache, /config/.browser, etc. at runtime.
+    # Install scripts and the service both run as root (conf/privilege), so the
+    # data tree stays root-owned and entrypoint can create /config/.cache,
+    # /config/.browser, /app/app/plugins, ... at runtime.
     mkdir -p "$CONFIG_DIR" "$CORE_DIR" "$MEDIA_DIR" \
              "$ROOT/tmp" "$ROOT/run" "$ROOT/run/proot-tmp" \
-             "$ROOT/nginx/log" "$ROOT/nginx/lib" 2>/dev/null
-    _owner="${SYNOPKG_PKGUSER:-$PKG}"
-    id "$_owner" >/dev/null 2>&1 || _owner="$PKG"
-    chown -R "$_owner" "$ROOT" 2>/dev/null || true
+             "$ROOT/nginx/log" "$ROOT/nginx/lib" "$ROOT/etc" 2>/dev/null
+    chmod 700 "$ROOT/run/proot-tmp" 2>/dev/null || true
     if [ ! -f "$CFG" ]; then
         cat > "$CFG" <<EOF
 # MoviePilot native SPK settings (shell syntax)
