@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-13.spk
+Output: dist/MoviePilotNative7-3.3.1-14.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-13.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-14.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-13"
+VERSION = "3.3.1-14"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -106,7 +106,18 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-13
+CHANGELOG = """3.3.1-14
+  - Optional config root: MP_CONFIG_ROOT in settings.conf moves the guest /config
+    onto a directory that already belongs to another MoviePilot package. On the
+    DS1821+ this is /var/packages/MoviePilot/target/config, which holds user.db,
+    plugins/ and plugins/AutoBackup/*.zip, so existing accounts, plugin settings
+    and backup archives are used in place without copying anything.
+    postinst records the path only when it exists; if the old package is removed
+    later, load_settings falls back to our own data/config with a WARN instead of
+    writing into an empty recreated tree.
+  - postinst chowns the config root as well, since it may live outside our data
+    directory (the old package owned it before).
+3.3.1-13
   - Package metadata refresh: description now uses the upstream wording, the
     developer field reads jXxghp, and a distributor (Angel Studio) is declared,
     so Package Center shows developer and publisher separately.
@@ -190,6 +201,9 @@ PROOT="$TARGET/bin/proot"
 RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
 PIDFILE="$RUN_DIR/${PKG}.pid"
 LOG="$RUN_DIR/${PKG}.log"
+# Config directory of the DSM "套件版" MoviePilot package (Docker-style SPK).
+# It holds user.db, plugins/ and plugins/AutoBackup/*.zip.
+LEGACY_CONFIG="/var/packages/MoviePilot/target/config"
 
 log() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null
@@ -226,6 +240,19 @@ load_settings() {
     TZ_VALUE="Asia/Shanghai"
     if [ -f "$CFG" ]; then
         . "$CFG" >/dev/null 2>&1
+    fi
+    # Optional: keep the guest's /config on a directory that already belongs to
+    # another MoviePilot package (DSM 套件版 keeps user.db, plugins and the
+    # AutoBackup zips under /var/packages/MoviePilot/target/config). If that path
+    # disappears - for example because the old package was uninstalled - fall
+    # back to our own $ROOT/config and say so, instead of writing into a
+    # recreated empty tree.
+    if [ -n "${MP_CONFIG_ROOT:-}" ]; then
+        if [ -d "$MP_CONFIG_ROOT" ]; then
+            CONFIG_DIR="$MP_CONFIG_ROOT"
+        else
+            log "WARN: MP_CONFIG_ROOT=$MP_CONFIG_ROOT not found, falling back to $CONFIG_DIR"
+        fi
     fi
 }
 
@@ -452,7 +479,7 @@ main() {
              "$ROOT/nginx/log" "$ROOT/nginx/lib" "$ROOT/etc" 2>/dev/null
     _ug="$(stat -c '%u:%g' "${SYNOPKG_PKGHOME:-$(dirname "$ROOT")}" 2>/dev/null)"
     [ -n "$_ug" ] || _ug="$(stat -c '%u:%g' "$(dirname "$ROOT")" 2>/dev/null)"
-    _dirs="$ROOT $ROOTFS/app $ROOTFS/etc $ROOTFS/home $ROOTFS/opt $ROOTFS/public $ROOTFS/tmp $ROOTFS/run $ROOTFS/var"
+    _dirs="$ROOT $CONFIG_DIR $ROOTFS/app $ROOTFS/etc $ROOTFS/home $ROOTFS/opt $ROOTFS/public $ROOTFS/tmp $ROOTFS/run $ROOTFS/var"
     if [ -n "$_ug" ] && [ "$_ug" != "0:0" ] && chown -R "$_ug" $_dirs 2>/dev/null; then
         log "postinst: chown -R $_ug ok"
     else
@@ -463,10 +490,30 @@ main() {
         log "postinst: chown skipped (ug=$_ug), chmod a+rwX fallback"
     fi
     log "postinst done, root=$ROOT uid=$(id -u) config=$(ls -ld "$CONFIG_DIR" 2>&1)"
-    if [ ! -f "$CFG" ]; then
+    # Reuse the config directory of the DSM package version when it is present,
+    # so an existing user.db, plugins/ and plugins/AutoBackup/*.zip keep working
+    # without any copying. Only recorded when the directory really exists.
+    if [ -d "$LEGACY_CONFIG" ]; then
+        if [ ! -f "$CFG" ]; then
+            cat > "$CFG" <<EOF
+# MoviePilot native SPK settings (shell syntax)
+MP_CONFIG_ROOT="$LEGACY_CONFIG"
+CORE_DIR="$CORE_DIR"
+MEDIA_DIR="$MEDIA_DIR"
+WEB_PORT="3000"
+API_PORT="3001"
+TZ_VALUE="Asia/Shanghai"
+EOF
+            chmod 644 "$CFG"
+            log "postinst: config root -> $LEGACY_CONFIG (package-version layout)"
+        elif ! grep -q '^MP_CONFIG_ROOT=' "$CFG" 2>/dev/null; then
+            printf '\n# reuse the DSM package version config dir (user.db, plugins, backups)\nMP_CONFIG_ROOT="%s"\n' \
+                "$LEGACY_CONFIG" >> "$CFG"
+            log "postinst: added MP_CONFIG_ROOT=$LEGACY_CONFIG to existing settings.conf"
+        fi
+    elif [ ! -f "$CFG" ]; then
         cat > "$CFG" <<EOF
 # MoviePilot native SPK settings (shell syntax)
-CONFIG_DIR="$CONFIG_DIR"
 CORE_DIR="$CORE_DIR"
 MEDIA_DIR="$MEDIA_DIR"
 WEB_PORT="3000"
