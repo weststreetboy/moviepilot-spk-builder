@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-12.spk
+Output: dist/MoviePilotNative7-3.3.1-13.spk
 """
 from __future__ import annotations
 
@@ -56,10 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-12.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-13.spk"
+ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-12"
+VERSION = "3.3.1-13"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -72,11 +73,13 @@ INFO = f'''package="{PKG}"
 displayname="MoviePilot"
 displayname_chs="MoviePilot"
 version="{VERSION}"
-description="MoviePilot v3.3.1 - 新一代智能个人媒体库管理工具，前后端分离架构，拥有丰富插件生态。原生套件，自带 Python 3.14 运行时，无需 Docker。"
-description_chs="MoviePilot v3.3.1 - 新一代智能个人媒体库管理工具，前后端分离架构，拥有丰富插件生态。原生套件，自带 Python 3.14 运行时，无需 Docker。"
-description_enu="MoviePilot v3.3.1 media automation. Native DSM package with a private Python 3.14 runtime; no Docker required."
-maintainer="jxxghp / WorkBuddy SPK"
+description="MoviePilot是新一代智能化个人媒体库管理工具，基于前后端分离设计架构，拥有丰富的插件生态系统。"
+description_chs="MoviePilot是新一代智能化个人媒体库管理工具，基于前后端分离设计架构，拥有丰富的插件生态系统。"
+description_enu="MoviePilot is a next-generation media library manager with a decoupled frontend/backend architecture and a rich plugin ecosystem."
+maintainer="jXxghp"
 maintainer_url="https://github.com/jxxghp/MoviePilot"
+distributor="Angel Studio"
+distributor_url="https://github.com/weststreetboy/moviepilot-spk-builder"
 arch="x86_64"
 firmware="7.0"
 os_min_ver="7.0-40000"
@@ -103,7 +106,13 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-12
+CHANGELOG = """3.3.1-13
+  - Package metadata refresh: description now uses the upstream wording, the
+    developer field reads jXxghp, and a distributor (Angel Studio) is declared,
+    so Package Center shows developer and publisher separately.
+  - Package icon comes from assets/package_icon.png (1024x1024 source) scaled to
+    72x72 and 256x256 with LANCZOS, replacing the drawn placeholder.
+3.3.1-12
   - Fix the backend crash loop "table _alembic_tmp_transferpending already
     exists": r10 killed the backend in the middle of an Alembic batch migration,
     which left the scratch table _alembic_tmp_transferpending behind in
@@ -501,18 +510,15 @@ WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-st
 
 
 def make_icons() -> None:
-    from PIL import Image, ImageDraw
-    for size, name in ((72, "PACKAGE_ICON.PNG"), (256, "PACKAGE_ICON_256.PNG")):
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle((2, 2, size - 3, size - 3), radius=max(6, size // 7),
-                            fill=(24, 24, 32, 255))
-        cx, cy = size * 0.5, size * 0.52
-        h = size * 0.34
-        d.polygon([(cx - h * 0.36, cy - h * 0.6), (cx - h * 0.36, cy + h * 0.6),
-                   (cx + h * 0.64, cy)], fill=(124, 92, 255, 255))
-        img.save(STAGE / name, format="PNG")
-        os.chmod(STAGE / name, 0o644)
+    from PIL import Image
+    if not ICON_SRC.is_file():
+        raise SystemExit(f"missing package icon source: {ICON_SRC}")
+    with Image.open(ICON_SRC) as src:
+        base = src.convert("RGBA")
+        for size, name in ((72, "PACKAGE_ICON.PNG"), (256, "PACKAGE_ICON_256.PNG")):
+            base.resize((size, size), Image.LANCZOS).save(
+                STAGE / name, format="PNG", optimize=True)
+            os.chmod(STAGE / name, 0o644)
 
 
 def tar_add(tf: tarfile.TarFile, path: Path, arcname: str) -> None:

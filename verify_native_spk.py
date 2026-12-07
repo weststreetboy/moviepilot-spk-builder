@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-12.spk"
+SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-13.spk"
 
 failures = []
 def check(name, cond):
@@ -22,9 +22,17 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative7"', 'version="3.3.1-12"',
-                  'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"'):
+    for field in ('package="MoviePilotNative7"', 'version="3.3.1-13"',
+                  'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
+                  'maintainer="jXxghp"', 'distributor="Angel Studio"',
+                  'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):
         check(f"INFO {field}", field in info)
+    for name, want in (("PACKAGE_ICON.PNG", 72), ("PACKAGE_ICON_256.PNG", 256)):
+        blob = tf.extractfile(name).read()
+        check(f"{name} is PNG", blob[:8] == b"\x89PNG\r\n\x1a\n")
+        w = int.from_bytes(blob[16:20], "big")
+        h = int.from_bytes(blob[20:24], "big")
+        check(f"{name} is {want}x{want}", (w, h) == (want, want))
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
     check("privilege run-as package", '"run-as": "package"' in privilege)
     check("privilege has no root declaration", '"run-as": "root"' not in privilege)
