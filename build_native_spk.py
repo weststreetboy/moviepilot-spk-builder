@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-17.spk
+Output: dist/MoviePilot-3.3.1-18.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-17.spk"
+OUT = DIST / "MoviePilot-3.3.1-18.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
-PKG = "MoviePilotNative7"
-VERSION = "3.3.1-17"
+PKG = "MoviePilot"
+VERSION = "3.3.1-18"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -114,7 +114,26 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-17
+CHANGELOG = """3.3.1-18
+  - Package ID is MoviePilot again (it was MoviePilotNative7 since r9). DSM now
+    treats this SPK as an in-place upgrade of the DSM package version 3.1.5
+    instead of a second package: one entry in Package Center, the old program
+    files are replaced, and <vol>/@appdata/MoviePilot/config - user.db,
+    plugins/, plugins/AutoBackup/*.zip - is kept by DSM, untouched.
+    Consequences handled here:
+    a) An upgrade replaces target/ wholesale, taking the old package's
+       target/config -> @appdata/MoviePilot/config symlink with it. postinst
+       recreates it, and load_settings also resolves the appdata path directly
+       (appdata_config), so the config root survives even if the symlink is
+       recreated late.
+    b) run-as username is MoviePilot, the account the old package used, so the
+       existing files are already owned by the service account - the r17 chown
+       dance is no longer load-bearing.
+    c) WEB_PORT stays 13000 and INFO still declares no adminport (r15/r16).
+    The old package's dependent suites (Node.js, FFmpeg, Python) stay installed
+    but unused; the old SPK can be reinstalled from the imnks source if a
+    rollback is needed.
+3.3.1-17
   - postinst now adopts the legacy config root before chowning it. r16 installed
     cleanly (r15's adminport check is gone) but the service died on
       chown: changing ownership of '/config/agent/...': Operation not permitted
@@ -198,7 +217,7 @@ CHANGELOG = """3.3.1-17
 3.3.1-9
   - Fix r8 install refusal: DSM 7 rejects third-party packages that request
     run-as=root ("由于MoviePilot以 root 权限运行，因此无法安装"). Back to
-    run-as=package with username MoviePilotNative7.
+    run-as=package with username MoviePilot.
   - Fix r7 startup failure without root:
     a) proot -R bound the NAS' own /etc/passwd, /etc/group and /etc/hosts into
        the guest, so the image's moviepilot account vanished (groupmod /
@@ -221,7 +240,7 @@ CHANGELOG = """3.3.1-17
     capabilities, no setuid helpers (DSM 7 install succeeds).
   - Static proot v5.5.0 provides userspace rootfs isolation without
     mount(2)/chroot(2).
-  - Package ID is MoviePilotNative7 (fresh install, no stale DSM state).
+  - Package ID is MoviePilot (same id as the DSM package version, so this is an in-place upgrade).
   - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
 """
@@ -230,13 +249,13 @@ PRIVILEGE = """{
     "defaults": {
         "run-as": "package"
     },
-    "username": "MoviePilotNative7",
+    "username": "MoviePilot",
     "join-groupname": "system"
 }
 """
 
 HELPERS = r'''
-PKG="MoviePilotNative7"
+PKG="MoviePilot"
 TARGET="/var/packages/${PKG}/target"
 ROOTFS="$TARGET/rootfs"
 PROOT="$TARGET/bin/proot"
@@ -244,8 +263,19 @@ RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
 PIDFILE="$RUN_DIR/${PKG}.pid"
 LOG="$RUN_DIR/${PKG}.log"
 # Config directory of the DSM "套件版" MoviePilot package (Docker-style SPK).
-# It holds user.db, plugins/ and plugins/AutoBackup/*.zip.
-LEGACY_CONFIG="/var/packages/MoviePilot/target/config"
+# It holds user.db, plugins/ and plugins/AutoBackup/*.zip. Since 3.3.1-18 this
+# package carries the same id, so this is our own target dir; the old package
+# reached its data through target/config -> <vol>/@appdata/MoviePilot/config,
+# and an in-place upgrade replaces target, so postinst recreates that symlink
+# and load_settings can also fall back to the appdata path directly.
+LEGACY_CONFIG="/var/packages/${PKG}/target/config"
+
+# <volume>/@appdata/<pkg>/config, derived from where DSM actually stores target.
+appdata_config() {
+    _t="$(readlink -f "$TARGET" 2>/dev/null)"
+    [ -n "$_t" ] || return 1
+    printf '%s' "$(dirname "$(dirname "$_t")")/@appdata/${PKG}/config"
+}
 
 log() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null
@@ -303,6 +333,17 @@ load_settings() {
             log "WARN: MP_CONFIG_ROOT=$MP_CONFIG_ROOT not found, falling back to $CONFIG_DIR"
         fi
     fi
+    # 3.3.1-18: same package id as the DSM version, so an upgrade replaces
+    # target/ and takes the target/config symlink with it. The data itself
+    # lives in <vol>/@appdata/MoviePilot/config; use it directly when the
+    # symlink (or MP_CONFIG_ROOT) is gone.
+    if [ "$CONFIG_DIR" = "$ROOT/config" ]; then
+        _ad="$(appdata_config 2>/dev/null)"
+        if [ -n "$_ad" ] && [ -d "$_ad" ]; then
+            CONFIG_DIR="$_ad"
+            log "config root: using $CONFIG_DIR (package appdata)"
+        fi
+    fi
 }
 
 check_proot() {
@@ -338,7 +379,7 @@ running() {
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
-# DSM 7 control script for MoviePilotNative7 (start | stop | status | killall | log)
+# DSM 7 control script for MoviePilot (start | stop | status | killall | log)
 ''' + HELPERS + r'''
 do_start() {
     load_settings
@@ -518,6 +559,13 @@ POSTINST = r'''#!/bin/sh
 ''' + HELPERS + r'''
 main() {
     load_settings
+    # In-place upgrade: DSM replaces target/ wholesale, so the symlink the old
+    # package exposed its data through (target/config -> @appdata/<pkg>/config)
+    # is gone. Recreate it, then adopt the directory for the chown below.
+    _ad="$(appdata_config 2>/dev/null)"
+    if [ -n "$_ad" ] && [ -d "$_ad" ] && [ ! -e "$LEGACY_CONFIG" ]; then
+        ln -s "$_ad" "$LEGACY_CONFIG" 2>/dev/null && log "postinst: relinked $LEGACY_CONFIG -> $_ad"
+    fi
     # Adopt the other package's config directory before the chown below. On a
     # fresh install settings.conf does not exist yet, so load_settings never saw
     # MP_CONFIG_ROOT and the chown used to land on our own data/config only -
@@ -615,9 +663,9 @@ exit 0
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
-START_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status start "$@"\n'
-STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status stop "$@"\n'
-WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilotNative7/scripts/start-stop-status "$@"\n'
+START_SH = '#!/bin/sh\nexec /var/packages/MoviePilot/scripts/start-stop-status start "$@"\n'
+STOP_SH = '#!/bin/sh\nexec /var/packages/MoviePilot/scripts/start-stop-status stop "$@"\n'
+WRAPPER = '#!/bin/sh\nexec /var/packages/MoviePilot/scripts/start-stop-status "$@"\n'
 
 
 def make_icons() -> None:
@@ -740,7 +788,7 @@ def build() -> None:
 
     make_icons()
 
-    # package.tgz: payload installed into /var/packages/MoviePilotNative7/target/
+    # package.tgz: payload installed into /var/packages/MoviePilot/target/
     payload = STAGE / "package.tgz"
     with tarfile.open(payload, "w:gz", compresslevel=6) as tf:
         # rootfs (exclude volatile dirs; guest mount points are added below)

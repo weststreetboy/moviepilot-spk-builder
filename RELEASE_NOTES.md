@@ -1,7 +1,22 @@
-# MoviePilot 3.3.1 原生 SPK r17（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r18（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
+## r18：包 ID 改回 MoviePilot，对老套件是原地升级
+
+从 r9 起包 ID 一直是 `MoviePilotNative7`（为了避开老套件）。现在改回 `MoviePilot`：
+
+- 套件中心只有一个 MoviePilot，装 r18 就是对 3.1.5 的**原地升级**，不是新增一个包。
+- 升级时 DSM 会整体替换 `target/`（程序文件），但 `<卷>/@appdata/MoviePilot/config` 是数据目录，DSM 保留不动——`user.db`、`plugins/`、`plugins/AutoBackup/*.zip` 都在里面。
+- 老套件原来靠 `target/config -> @appdata/MoviePilot/config` 这个软链访问数据，升级会把软链连 `target/` 一起换掉。所以 `postinst` 会重建这个软链；`load_settings` 还会直接用 `appdata_config` 从 `target` 的真实路径推算出 `<卷>/@appdata/MoviePilot/config`，软链晚到一步也不会用错目录。
+- 服务账号也变成 `MoviePilot`，跟老套件是同一个账号，老文件本来就属于它，r17 那个 chown 兜底不再是关键路径。
+- Web 仍是 13000，INFO 仍不声明 adminport。
+
+**代价**：
+
+1. 升级会覆盖程序文件，回退只能用矿神源重装 3.1.5，`@appdata` 里的数据还在。
+2. 老套件的从属套件（Node.js v22 / FFmpeg_8 / Python 3.14）会留着，但不再被使用。
+3. 升级前建议先把配置目录复制一份，别只依赖昨晚那个 573 MB 的 tar。
 ## r17：postinst 先把老配置目录接管下来
 
 r17 装机时 `postinst` 的 chown 落在了我们自己刚建的 `data/config` 上——首次安装时 `settings.conf` 还不存在，`load_settings` 里 `MP_CONFIG_ROOT` 是空的，于是老目录 `/volume6/@appdata/MoviePilot/config` 仍属于 `MoviePilot` 账号，服务启动后：

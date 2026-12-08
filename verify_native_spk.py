@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilotNative7-3.3.1-17.spk"
+SPK = ROOT / "dist" / "MoviePilot-3.3.1-18.spk"
 
 failures = []
 def check(name, cond):
@@ -22,7 +22,7 @@ with tarfile.open(SPK) as tf:
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package="MoviePilotNative7"', 'version="3.3.1-17"',
+    for field in ('package=\"MoviePilot\"', 'version="3.3.1-18"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
                   'maintainer="jXxghp"', 'distributor="Angel Studio"',
                   'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):
@@ -38,7 +38,7 @@ with tarfile.open(SPK) as tf:
     privilege = tf.extractfile("conf/privilege").read().decode("utf-8")
     check("privilege run-as package", '"run-as": "package"' in privilege)
     check("privilege has no root declaration", '"run-as": "root"' not in privilege)
-    check("privilege declares username", '"username": "MoviePilotNative7"' in privilege)
+    check("privilege declares username", '"username": "MoviePilot"' in privilege)
     check("privilege has no tool entries", '"tool"' not in privilege)
     check("privilege has no capabilities", "cap_" not in privilege)
     check("privilege has no helper reference", "mp-helper" not in privilege)
@@ -77,13 +77,19 @@ with tarfile.open(SPK) as tf:
           'stat -c \'%u:%g\' "${SYNOPKG_PKGHOME' in postinst)
     check("postinst has chmod fallback", 'chmod -R a+rwX' in postinst)
     check("postinst can reuse the package-version config dir",
-          'LEGACY_CONFIG="/var/packages/MoviePilot/target/config"' in postinst
+          'LEGACY_CONFIG="/var/packages/${PKG}/target/config"' in postinst
           and 'MP_CONFIG_ROOT' in postinst)
     check("control script honours MP_CONFIG_ROOT with a fallback",
           'if [ -n "${MP_CONFIG_ROOT:-}" ]' in ctl and 'falling back to' in ctl)
     check("postinst chowns the config root", '_dirs="$ROOT $CONFIG_DIR' in postinst)
     check("postinst adopts the legacy config root before chowning",
           postinst.index('CONFIG_DIR="$LEGACY_CONFIG"') < postinst.index('_dirs="$ROOT $CONFIG_DIR'))
+    check("postinst relinks target/config after an in-place upgrade",
+          'ln -s "$_ad" "$LEGACY_CONFIG"' in postinst)
+    check("helpers derive the appdata config path",
+          'appdata_config()' in postinst and '/@appdata/${PKG}/config' in postinst)
+    check("control script falls back to the appdata config path",
+          'package appdata' in ctl and 'appdata_config 2>/dev/null' in ctl)
     check("postinst forces WEB_PORT to 13000", 'WEB_PORT="13000"' in postinst)
     check("postinst rewrites a stale WEB_PORT line",
           "sed -i 's/^WEB_PORT=.*/WEB_PORT=\"13000\"/'" in postinst)
