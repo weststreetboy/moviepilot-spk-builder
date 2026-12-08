@@ -96,12 +96,12 @@ with tarfile.open(SPK) as tf:
           'appdata_config()' in postinst and '/@appdata/${PKG}/config' in postinst)
     check("control script falls back to the appdata config path",
           'package appdata' in ctl and 'appdata_config 2>/dev/null' in ctl)
-    check("postinst forces WEB_PORT to 13000", 'WEB_PORT="13000"' in postinst)
+    check("postinst forces WEB_PORT to 13010", 'WEB_PORT="13010"' in postinst)
     check("postinst rewrites a stale WEB_PORT line",
-          "sed -i 's/^WEB_PORT=.*/WEB_PORT=\"13000\"/'" in postinst)
+          "sed -i 's/^WEB_PORT=.*/WEB_PORT=\"13010\"/'" in postinst)
     check("control script derives NGINX_PORT from settings",
           'export NGINX_PORT="$WEB_PORT"' in ctl)
-    check("control script defaults the web port to 13000", 'WEB_PORT="13000"' in ctl)
+    check("control script defaults the web port to 13010", 'WEB_PORT="13010"' in ctl)
     check("control script no longer hardcodes port 3000", 'export NGINX_PORT=3000' not in ctl)
     check("control script has no chroot", "chroot " not in ctl)
     check("control script has no helper", "mp-helper" not in ctl)
@@ -140,7 +140,7 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pf:
     ngx = [n for n in pn if n.startswith("rootfs/etc/nginx/") and n.endswith("template.conf")]
     check("payload ships the nginx template", bool(ngx))
     ngx_text = "".join(pf.extractfile(n).read().decode("utf-8", "replace") for n in ngx)
-    check("nginx template listens on 13000", "listen 13000;" in ngx_text)
+    check("nginx template listens on 13010", "listen 13010;" in ngx_text)
     check("nginx template no longer defers the port to NGINX_PORT",
           "${NGINX_PORT}" not in ngx_text)
     check("nginx template dropped the old 3000", "listen 3000;" not in ngx_text)
