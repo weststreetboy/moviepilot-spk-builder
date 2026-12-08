@@ -3,8 +3,8 @@
 # 用法: sudo sh install-on-nas.sh
 set -eu
 
-RELEASE="v3.3.1-native-r14"
-FILE="MoviePilotNative7-3.3.1-14.spk"
+RELEASE="v3.3.1-native-r15"
+FILE="MoviePilotNative7-3.3.1-15.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 
@@ -36,7 +36,7 @@ echo "==> 状态"
 synopkg status MoviePilotNative7 || true
 
 echo ""
-echo "完成。浏览器访问 http://<NAS>:3000 初始化管理员。"
+echo "完成。浏览器访问 http://<NAS>:13000 初始化管理员。"
 echo "配置与数据目录: /var/packages/MoviePilotNative7/home/data"
 echo "日志: /var/packages/MoviePilotNative7/var/MoviePilotNative7.log"
 echo "卸载: synopkg stop MoviePilotNative7 && synopkg uninstall MoviePilotNative7 (数据保留)"

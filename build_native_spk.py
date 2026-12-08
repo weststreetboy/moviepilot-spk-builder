@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-14.spk
+Output: dist/MoviePilotNative7-3.3.1-15.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-14.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-15.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-14"
+VERSION = "3.3.1-15"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -91,7 +91,7 @@ silent_upgrade="yes"
 silent_uninstall="yes"
 support_center="no"
 reloadui="no"
-adminport="3000"
+adminport="13000"
 package_icon="PACKAGE_ICON.PNG"
 package_icon_256="PACKAGE_ICON_256.PNG"
 '''
@@ -106,7 +106,23 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-14
+CHANGELOG = """3.3.1-15
+  - Web UI moved from port 3000 to 13000. On the NAS that already runs the DSM
+    package version of MoviePilot (id "MoviePilot", 3.1.5 from the imnks
+    source) the r14 install failed at prepare_install with
+    error 283 "package port conflicts with others", port 3000: that package
+    stays installed - only stopped - and still declares 3000, so DSM refuses
+    the second package on the same port.
+    The upstream nginx config is docker/nginx.template.conf rendered through
+    envsubst, so only NGINX_PORT moves; start-stop-status now exports
+    NGINX_PORT="$WEB_PORT" instead of a hardcoded 3000, INFO declares
+    adminport="13000", and postinst rewrites a stale WEB_PORT="3000" line in
+    settings.conf (r14 wrote that) because load_settings sources the file after
+    the defaults.
+    The API port stays 3001 - nginx proxies 127.0.0.1:$PORT and only the NAS
+    itself reaches it. Consequence: the old package must stay stopped; two
+    stacks on 3001 would clash, and both would write the same user.db anyway.
+3.3.1-14
   - Optional config root: MP_CONFIG_ROOT in settings.conf moves the guest /config
     onto a directory that already belongs to another MoviePilot package. On the
     DS1821+ this is /var/packages/MoviePilot/target/config, which holds user.db,
@@ -235,7 +251,14 @@ load_settings() {
     CONFIG_DIR="$ROOT/config"
     CORE_DIR="$ROOT/core"
     MEDIA_DIR="$ROOT/media"
-    WEB_PORT="3000"
+    # Web port 13000, not 3000: the DSM package version of MoviePilot (id
+    # "MoviePilot") stays installed on this NAS and declares 3000, so DSM
+    # rejects our install with
+    #   error code 283 "package port conflicts with others", port 3000
+    # The upstream nginx config is a template rendered by entrypoint.sh with
+    # envsubst, so NGINX_PORT is all that has to move. The API port stays 3001
+    # (nginx proxies 127.0.0.1:$PORT); it is only reached from inside.
+    WEB_PORT="13000"
     API_PORT="3001"
     TZ_VALUE="Asia/Shanghai"
     if [ -f "$CFG" ]; then
@@ -304,8 +327,8 @@ do_start() {
 
     # entrypoint.sh reads these variables. proot keeps the guest filesystem
     # view, so absolute guest paths (/config, /opt/venv) remain valid.
-    export NGINX_PORT=3000
-    export PORT=3001
+    export NGINX_PORT="$WEB_PORT"
+    export PORT="$API_PORT"
     export TZ="$TZ_VALUE"
     export HOME=/home/moviepilot
     export PUID="$(id -u)"
@@ -500,7 +523,7 @@ main() {
 MP_CONFIG_ROOT="$LEGACY_CONFIG"
 CORE_DIR="$CORE_DIR"
 MEDIA_DIR="$MEDIA_DIR"
-WEB_PORT="3000"
+WEB_PORT="13000"
 API_PORT="3001"
 TZ_VALUE="Asia/Shanghai"
 EOF
@@ -516,13 +539,20 @@ EOF
 # MoviePilot native SPK settings (shell syntax)
 CORE_DIR="$CORE_DIR"
 MEDIA_DIR="$MEDIA_DIR"
-WEB_PORT="3000"
+WEB_PORT="13000"
 API_PORT="3001"
 TZ_VALUE="Asia/Shanghai"
 EOF
         chmod 644 "$CFG"
     fi
-    echo "MoviePilot 3.3.1 native SPK installed. Data: $ROOT  Web: http://<NAS>:3000" \
+    # WEB_PORT defaults to 13000, but a settings.conf written by r14 still says
+    # 3000 and would win (load_settings sources the file after setting the
+    # defaults). Force the line on every install/upgrade.
+    if [ -f "$CFG" ] && grep -q '^WEB_PORT=' "$CFG" 2>/dev/null; then
+        sed -i 's/^WEB_PORT=.*/WEB_PORT="13000"/' "$CFG" 2>/dev/null && \
+            log "postinst: WEB_PORT=13000 in $CFG"
+    fi
+    echo "MoviePilot 3.3.1 native SPK installed. Data: $ROOT  Web: http://<NAS>:13000" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
     exit 0
 }
