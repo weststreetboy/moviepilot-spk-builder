@@ -1,12 +1,12 @@
 #!/bin/sh
 # 在 DS1821+ (DSM 7) 上执行：下载 MoviePilot 3.3.1 原生 SPK 并安装
 # 用法: sudo sh install-on-nas.sh
-# 3.3.1-19 起包 ID 是 MoviePilot，与套件版同名：老 3.1.5 会被原地升级，
+# 3.3.1-20 起包 ID 是 MoviePilot，与套件版同名：老 3.1.5 会被原地升级，
 # 数据目录 <卷>/@appdata/MoviePilot/config 由 DSM 保留。
 set -eu
 
-RELEASE="v3.3.1-native-r19"
-FILE="MoviePilot-3.3.1-19.spk"
+RELEASE="v3.3.1-native-r20"
+FILE="MoviePilot-3.3.1-20.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 

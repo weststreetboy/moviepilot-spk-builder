@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilot-3.3.1-19.spk
+Output: dist/MoviePilot-3.3.1-20.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.1-19.spk"
+OUT = DIST / "MoviePilot-3.3.1-20.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.1-19"
+VERSION = "3.3.1-20"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -114,7 +114,26 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-19
+CHANGELOG = """3.3.1-20
+  - Stop/start cover the API port as well, and identify process owners through
+    /proc/<pid>/exe instead of the command line. proot children can show up as a
+    bare "MoviePilot" with no path, so the rootfs path match missed one: it kept
+    3001, every freshly spawned backend exited with
+      [Errno 98] error while attempting to bind on address ('0.0.0.0', 3001)
+    (supervisord respawned it every ~70 s) and the browser kept talking to the
+    stale backend, whose /api/v1/login/initialization answered 500 forever.
+  - Stop sweeps the rootfs process tree (proot, tini, supervisord, nginx) and
+    waits for the ports to be released; before, only the pidfile pid was killed,
+    the orphans kept 13000 open and nginx answered 500 from a half-dead tree.
+  - Start refuses to launch when the port is held by a process that is not ours
+    (clear error instead of a silent respawn loop).
+  - Every /volumeN is bound into the guest at the same path, so host paths typed
+    into the web UI (media dirs such as /volume7/media5) exist inside proot.
+  - postinst chowns the runtime subtrees (.browser, cache, logs, plugins, nginx)
+    again after the recursive pass: an in-place upgrade changes the package
+    account, and one unreadable directory used to abort the whole chown with
+      [ERROR] → CloakBrowser 缓存目录不可读写：/config/.browser/cloakbrowser
+3.3.1-19
   - Add scripts/preupgrade and scripts/postupgrade. DSM refuses an in-place
     upgrade unless the SPK carries both hooks:
       error 261 "package does not have preupgrade / postupgrade script"
@@ -270,7 +289,7 @@ RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
 PIDFILE="$RUN_DIR/${PKG}.pid"
 LOG="$RUN_DIR/${PKG}.log"
 # Config directory of the DSM "套件版" MoviePilot package (Docker-style SPK).
-# It holds user.db, plugins/ and plugins/AutoBackup/*.zip. Since 3.3.1-19 this
+# It holds user.db, plugins/ and plugins/AutoBackup/*.zip. Since 3.3.1-20 this
 # package carries the same id, so this is our own target dir; the old package
 # reached its data through target/config -> <vol>/@appdata/MoviePilot/config,
 # and an in-place upgrade replaces target, so postinst recreates that symlink
@@ -340,7 +359,7 @@ load_settings() {
             log "WARN: MP_CONFIG_ROOT=$MP_CONFIG_ROOT not found, falling back to $CONFIG_DIR"
         fi
     fi
-    # 3.3.1-19: same package id as the DSM version, so an upgrade replaces
+    # 3.3.1-20: same package id as the DSM version, so an upgrade replaces
     # target/ and takes the target/config symlink with it. The data itself
     # lives in <vol>/@appdata/MoviePilot/config; use it directly when the
     # symlink (or MP_CONFIG_ROOT) is gone.
@@ -383,6 +402,86 @@ running() {
     _pid="$(cat "$PIDFILE" 2>/dev/null)"
     [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null
 }
+
+# PIDs listening on the web port, whoever they belong to. The control script
+# also runs as the unprivileged package account, whose PATH does not always
+# carry netstat, so resolve the binary up front.
+NETSTAT=""
+for _n in /bin/netstat /usr/bin/netstat /usr/sbin/netstat /usr/syno/bin/netstat; do
+    if [ -x "$_n" ]; then NETSTAT="$_n"; break; fi
+done
+[ -n "$NETSTAT" ] || NETSTAT="netstat"
+
+# Listeners on one TCP port, whoever they belong to (prints bare PIDs).
+port_pids_for() {
+    "$NETSTAT" -tlnp 2>/dev/null \
+        | grep -E "[:.]$1[[:space:]]" \
+        | awk '{print $7}' | cut -d/ -f1 | grep -E '^[0-9]+$' | sort -u
+}
+
+port_pids() {
+    port_pids_for "$WEB_PORT"
+}
+
+# Is this pid running out of our private rootfs? Matching the command line is
+# not enough: proot's children can show up with a bare package name ("MoviePilot")
+# and no path at all, which is how a stale backend kept port 3001 for an hour
+# while every freshly spawned backend died with
+#   [Errno 98] error while attempting to bind on address ('0.0.0.0', 3001)
+# and the web UI kept talking to a half-initialised old process. Ask the kernel
+# where the executable actually lives instead.
+owned_by_us() {
+    _e="$(readlink "/proc/$1/exe" 2>/dev/null)"
+    case "$_e" in "$TARGET"/*) return 0 ;; esac
+    _c="$(readlink "/proc/$1/cwd" 2>/dev/null)"
+    case "$_c" in "$TARGET"/*) return 0 ;; esac
+    return 1
+}
+
+# Everything that runs out of our private rootfs: proot, tini, supervisord,
+# nginx and the python backend. Killing only the pidfile pid leaves that tree
+# orphaned - nginx kept the web port and the next start died in a respawn loop
+# with "bind() to 0.0.0.0:13000 failed (98: Address already in use)".
+kill_stack() {
+    _victims="$(pgrep -f "$TARGET/rootfs" 2>/dev/null) $(pgrep -f "$TARGET/bin/proot" 2>/dev/null)"
+    # Plus whoever holds our two ports and really runs out of the rootfs.
+    for _port in "$WEB_PORT" "$API_PORT"; do
+        for _p in $(port_pids_for "$_port"); do
+            if owned_by_us "$_p"; then
+                _victims="$_victims $_p"
+            fi
+        done
+    done
+    [ -n "$_victims" ] || return 0
+    for _p in $_victims; do
+        [ "$_p" = "$$" ] && continue
+        kill -TERM "$_p" 2>/dev/null
+    done
+    sleep 2
+    for _p in $_victims; do
+        [ "$_p" = "$$" ] && continue
+        kill -9 "$_p" 2>/dev/null
+    done
+    return 0
+}
+
+# Block until both ports are free of our own processes. A port held by a foreign
+# process is reported, not killed.
+wait_port_free() {
+    _i=0
+    while [ "$_i" -lt 15 ]; do
+        _busy=""
+        for _port in "$WEB_PORT" "$API_PORT"; do
+            for _p in $(port_pids_for "$_port"); do
+                owned_by_us "$_p" && _busy="$_busy $_p"
+            done
+        done
+        [ -z "$_busy" ] && return 0
+        kill_stack
+        _i=$((_i + 1))
+    done
+    return 1
+}
 '''
 
 START_STOP_STATUS = r'''#!/bin/sh
@@ -398,6 +497,36 @@ do_start() {
     fi
     check_proot || return 1
     prepare_dirs
+
+    # A leftover tree from an earlier run (or a stop that only killed the proot
+    # parent) still holds the web or API port. Clear our own stale instances;
+    # refuse to start over somebody else's process instead of looping on bind()
+    # failures - the backend exits with status 3 and supervisord respawns it
+    # every ~70s while the UI talks to the stale process and answers 500.
+    _foreign=""
+    for _port in "$WEB_PORT" "$API_PORT"; do
+        for _p in $(port_pids_for "$_port"); do
+            if owned_by_us "$_p"; then
+                log "start: port $_port held by our stale pid $_p - clearing"
+            else
+                _foreign="$_foreign $_port:$_p"
+            fi
+        done
+    done
+    if [ -n "$(port_pids)" ] || [ -n "$_foreign" ]; then
+        wait_port_free || true
+        if [ -n "$_foreign" ]; then
+            log "ERROR: ports occupied by foreign processes:$_foreign"
+            echo "ERROR: port occupied by another process:$_foreign" >&2
+            return 1
+        fi
+        if ! wait_port_free; then
+            log "ERROR: our own processes still hold $WEB_PORT/$API_PORT"
+            echo "ERROR: ports still busy after cleanup" >&2
+            return 1
+        fi
+        log "start: ports $WEB_PORT/$API_PORT free"
+    fi
 
     # entrypoint.sh reads these variables. proot keeps the guest filesystem
     # view, so absolute guest paths (/config, /opt/venv) remain valid.
@@ -480,6 +609,15 @@ HEALDBEOF
             /opt/venv/bin/python /heal_db.py >> "$LOG" 2>&1 || log "heal_db: skipped (helper failed)"
     fi
     log "Starting userspace rootfs via proot: $ROOTFS (tmp=$PROOT_TMP_DIR)"
+    # The DSM version let users type host paths straight into the web UI
+    # ("/volume7/media5" for the directory monitor). Those paths do not exist in
+    # the guest unless the volumes are visible under the same names, so bind each
+    # /volumeN at its own path. Unset/absent volumes are skipped.
+    _vbinds=""
+    for _v in /volume1 /volume2 /volume3 /volume4 /volume5 /volume6 /volume7 \
+              /volume8 /volume9 /volume10 /volume11 /volume12 /volumeUSB1 /volumeUSB2; do
+        [ -d "$_v" ] && _vbinds="$_vbinds -b $_v"
+    done
     # Keep the invocation inline (no shell function): nohup execs an external
     # command, and function-local positional parameters would be lost.
     nohup "$PROOT" --kill-on-exit -r "$ROOTFS" \
@@ -494,6 +632,7 @@ HEALDBEOF
         -b "$ROOT/run:/run/moviepilot" \
         -b "$ROOT/nginx/log:/var/log/nginx" \
         -b "$ROOT/nginx/lib:/var/lib/nginx" \
+        $_vbinds \
         -w / \
         /usr/bin/tini -g -s -- /entrypoint.sh >> "$LOG" 2>&1 &
     _pid=$!
@@ -508,7 +647,7 @@ HEALDBEOF
     _i=0
     while [ "$_i" -lt 80 ]; do
         if running; then
-            if curl -fsS "http://127.0.0.1:3001/health/ready" >/dev/null 2>&1; then
+            if curl -fsS "http://127.0.0.1:${API_PORT}/health/ready" >/dev/null 2>&1; then
                 log "Started OK. Web: http://<NAS>:${WEB_PORT}  API: ${API_PORT}"
                 return 0
             fi
@@ -540,6 +679,15 @@ do_stop() {
             kill -KILL "$_pid" 2>/dev/null
         fi
         rm -f "$PIDFILE"
+    fi
+    # proot dying does not take tini/supervisord/nginx with it: they survive as
+    # orphans, keep the web and API ports open and make the next start fail on
+    # bind(). Sweep the whole tree and only return once both ports are free.
+    kill_stack
+    if ! wait_port_free; then
+        log "WARN: our processes still hold ports after stop: $(port_pids_for "$WEB_PORT" | tr '\n' ' ') $(port_pids_for "$API_PORT" | tr '\n' ' ')"
+    else
+        log "stop: ports $WEB_PORT/$API_PORT released"
     fi
     umount_host
     return 0
@@ -601,6 +749,19 @@ main() {
         done
         log "postinst: chown skipped (ug=$_ug), chmod a+rwX fallback"
     fi
+    # The trees that only ever grow at runtime (browser cache, plugin caches,
+    # logs) bite hardest: an in-place upgrade changes the package account, so
+    # files created by the previous package stay owned by the previous uid and
+    # the entrypoint dies on
+    #   [ERROR] → CloakBrowser 缓存目录不可读写：/config/.browser/cloakbrowser
+    # Do a second targeted pass so one unreadable corner of the config tree
+    # cannot make the whole recursive chown bail out.
+    for _d in "$CONFIG_DIR/.browser" "$CONFIG_DIR/cache" "$CONFIG_DIR/logs" \
+              "$CONFIG_DIR/temp" "$CONFIG_DIR/plugins" "$CONFIG_DIR/plugins_backup" \
+              "$ROOT/nginx" "$ROOT/tmp" "$ROOT/run"; do
+        [ -e "$_d" ] && chown -R "${_ug:-$(id -u):$(id -g)}" "$_d" 2>/dev/null
+    done
+    log "postinst: runtime dirs chowned"
     log "postinst done, root=$ROOT uid=$(id -u) config=$(ls -ld "$CONFIG_DIR" 2>&1)"
     # Reuse the config directory of the DSM package version when it is present,
     # so an existing user.db, plugins/ and plugins/AutoBackup/*.zip keep working

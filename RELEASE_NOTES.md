@@ -2,6 +2,13 @@
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
+## r20：清端口、把宿主机卷带进 guest、补运行期目录归属
+
+r19 装上去能起来，但真机暴露三个问题，全部在这一版修掉：
+
+- **僵尸实例占着 3001**。`stop` 只杀了 pidfile 里那个 proot 父进程，里面的 tini/supervisord/nginx/backend 被孤儿化。其中一个 proot 子进程在 `ps` 里显示为纯 `MoviePilot`、cmdline 里根本没有 rootfs 路径，所以按路径扫不到它——它一直占着 3001，新后端每次启动都 `[Errno 98] bind 3001 failed`，supervisord 每 72 秒重拉一次，浏览器始终连到这个半死的旧后端，`/api/v1/login/initialization` 永远 500。现在 `stop`/`start` 同时看 13000 和 3001，并用 `/proc/<pid>/exe` 反查进程归属，属于本套件的才杀；别人的进程只报错不杀。`stop` 会等到端口真正释放才返回。
+- **宿主机绝对路径在 guest 里不存在**。日志里 `启动本地目录监控失败: /volume7/media5`，因为之前只绑了 `/media`。现在把 `/volume1`…`/volume12`、`/volumeUSB1/2` 按同路径绑进 proot，配置里写的路径直接生效。
+- **升级后运行期目录归属不对**。原地升级换了套件账号，`.browser`、`cache`、`logs`、`plugins` 这些运行期才长出来的目录还归旧 uid，entrypoint 报 `CloakBrowser 缓存目录不可读写`。`postinst` 在递归 chown 之后再单独补一遍这些目录，一个坏目录不会拖垮整棵树。
 ## r19：补 preupgrade / postupgrade，升级才被 DSM 接受
 
 r18 装不上，DSM 直接拒绝：

@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilot-3.3.1-19.spk"
+SPK = ROOT / "dist" / "MoviePilot-3.3.1-20.spk"
 
 failures = []
 def check(name, cond):
@@ -28,7 +28,7 @@ with tarfile.open(SPK) as tf:
     check("postupgrade is the postinst body",
           "postinst: relinked" in postup and "MP_CONFIG_ROOT" in postup)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package=\"MoviePilot\"', 'version="3.3.1-19"',
+    for field in ('package=\"MoviePilot\"', 'version="3.3.1-20"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
                   'maintainer="jXxghp"', 'distributor="Angel Studio"',
                   'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):
@@ -105,6 +105,20 @@ with tarfile.open(SPK) as tf:
     check("control script no longer hardcodes port 3000", 'export NGINX_PORT=3000' not in ctl)
     check("control script has no chroot", "chroot " not in ctl)
     check("control script has no helper", "mp-helper" not in ctl)
+    check("control script sweeps the rootfs process tree",
+          'pgrep -f "$TARGET/rootfs"' in ctl)
+    check("control script waits for the web port to be released",
+          'wait_port_free' in ctl and 'netstat -tlnp' in ctl)
+    check("control script refuses a port held by a foreign process",
+          'is occupied by another process' in ctl)
+    check("control script resolves process owners via /proc/<pid>/exe",
+          'owned_by_us' in ctl and '/proc/$1/exe' in ctl)
+    check("control script covers the API port in cleanup",
+          'port_pids_for "$API_PORT"' in ctl)
+    check("control script clears its own stale instance before launching",
+          'held by our stale pid' in ctl)
+    check("control script binds every volume at its own path",
+          'for _v in /volume1' in ctl and '_vbinds' in ctl)
     for n, m in names.items():
         if n.startswith("scripts/"):
             check(f"mode {n}", m.mode == 0o755)

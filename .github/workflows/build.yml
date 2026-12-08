@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.1-native-r19 >/dev/null 2>&1 && gh release delete v3.3.1-native-r19 -y || true
-          gh release create v3.3.1-native-r19 \
-            dist/MoviePilot-3.3.1-19.spk \
-            --title "MoviePilot 3.3.1 native SPK r19 (package id MoviePilot, in-place upgrade of the DSM package version, web on 13000)" \
+          gh release view v3.3.1-native-r20 >/dev/null 2>&1 && gh release delete v3.3.1-native-r20 -y || true
+          gh release create v3.3.1-native-r20 \
+            dist/MoviePilot-3.3.1-20.spk \
+            --title "MoviePilot 3.3.1 native SPK r20 (package id MoviePilot, in-place upgrade of the DSM package version, web on 13000)" \
             --notes-file RELEASE_NOTES.md
