@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilot-3.3.2-21.spk"
+SPK = ROOT / "dist" / "MoviePilot-3.3.2-22.spk"
 
 failures = []
 def check(name, cond):
@@ -28,13 +28,13 @@ with tarfile.open(SPK) as tf:
     check("postupgrade is the postinst body",
           "postinst: relinked" in postup and "MP_CONFIG_ROOT" in postup)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package=\"MoviePilot\"', 'version="3.3.2-21"',
+    for field in ('package=\"MoviePilot\"', 'version="3.3.2-22"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
                   'maintainer="jXxghp"', 'distributor="Angel Studio"',
                   'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):
         check(f"INFO {field}", field in info)
-    check("INFO declares adminport 13000 so Package Center shows the URL",
-          'adminport="13000"' in info)
+    check("INFO declares adminport 13010 so Package Center shows the URL",
+          'adminport="13010"' in info)
     for name, want in (("PACKAGE_ICON.PNG", 72), ("PACKAGE_ICON_256.PNG", 256)):
         blob = tf.extractfile(name).read()
         check(f"{name} is PNG", blob[:8] == b"\x89PNG\r\n\x1a\n")

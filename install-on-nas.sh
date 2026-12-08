@@ -5,8 +5,8 @@
 # 数据目录 <卷>/@appdata/MoviePilot/config 由 DSM 保留。
 set -eu
 
-RELEASE="v3.3.2-native-r21"
-FILE="MoviePilot-3.3.2-21.spk"
+RELEASE="v3.3.2-native-r22"
+FILE="MoviePilot-3.3.2-22.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 
@@ -48,7 +48,7 @@ echo "==> 状态"
 synopkg status MoviePilot || true
 
 echo ""
-echo "完成。浏览器访问 http://<NAS>:13000"
+echo "完成。浏览器访问 http://<NAS>:13010"
 echo "配置与数据目录: /var/packages/MoviePilot/target/config (-> <卷>/@appdata/MoviePilot/config)"
 echo "日志: /var/packages/MoviePilot/var/MoviePilot.log"
 echo "卸载: synopkg stop MoviePilot && synopkg uninstall MoviePilot"

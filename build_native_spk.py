@@ -56,14 +56,14 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.2-21.spk"
+OUT = DIST / "MoviePilot-3.3.2-22.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.2-21"
+VERSION = "3.3.2-22"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
-WEB_PORT = "13000"
+WEB_PORT = "13010"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -72,12 +72,11 @@ def write(path: Path, content: str, mode: int = 0o644) -> None:
     os.chmod(path, mode)
 
 
-# adminport is declared again (r16 dropped it). Without it Package Center shows no
-# URL and no "打开" button - the row OpenList gets from its own adminport. The r15
-# rejection was not a phantom port: the package that was installed at the time was
-# listening on 13000 while the upgrade ran, so DSM's check saw the port taken.
-# Install with the package stopped (synopkg stop, install, start) and the check has
-# nothing to trip over.
+# adminport is declared so Package Center shows the URL row and an Open button.
+# 13010, not 13000: with the package fully uninstalled and nothing listening, DSM
+# still answered the 13000 upload with "port 13000 is used by another service or
+# reserved by the system", so the port itself is off limits here. 13010 is neither
+# declared by any installed package nor known to DSM.
 INFO = f'''package="{PKG}"
 displayname="MoviePilot"
 displayname_chs="MoviePilot"
@@ -115,7 +114,15 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.2.
 """
 
-CHANGELOG = """3.3.2-21
+CHANGELOG = """3.3.2-22
+  - Web moves 13000 -> 13010, and adminport follows. Package Center rejected the
+    r21 upload on 13000 with "port 13000 is used by another service or reserved
+    by the system" while the package was NOT installed (synopkg: non_installed)
+    and nothing was listening - so that port is reserved on this NAS, and the
+    stop-before-install trick cannot help. 13010 is declared by no package.
+  - Everything else is r21: upstream 3.3.2, adminport declared so Package Center
+    shows the URL and an Open button.
+3.3.2-21
   - Upstream 3.3.2: channel management, per-channel notification rules,
     approval-driven downloads, the music master switch, queue-wide stop, 115
     resumable upload, AMLL lyrics, wallpaper rotation, plus the agent fix.
@@ -345,14 +352,14 @@ load_settings() {
     CONFIG_DIR="$ROOT/config"
     CORE_DIR="$ROOT/core"
     MEDIA_DIR="$ROOT/media"
-    # Web port 13000, not 3000: the DSM package version of MoviePilot (id
+    # Web port 13010, not 3000: the DSM package version of MoviePilot (id
     # "MoviePilot") stays installed on this NAS and declares 3000, so DSM
     # rejects our install with
     #   error code 283 "package port conflicts with others", port 3000
     # The upstream nginx config is a template rendered by entrypoint.sh with
     # envsubst, so NGINX_PORT is all that has to move. The API port stays 3001
     # (nginx proxies 127.0.0.1:$PORT); it is only reached from inside.
-    WEB_PORT="13000"
+    WEB_PORT="13010"
     API_PORT="3001"
     TZ_VALUE="Asia/Shanghai"
     if [ -f "$CFG" ]; then
@@ -453,7 +460,7 @@ owned_by_us() {
 # Everything that runs out of our private rootfs: proot, tini, supervisord,
 # nginx and the python backend. Killing only the pidfile pid leaves that tree
 # orphaned - nginx kept the web port and the next start died in a respawn loop
-# with "bind() to 0.0.0.0:13000 failed (98: Address already in use)".
+# with "bind() to 0.0.0.0:13010 failed (98: Address already in use)".
 kill_stack() {
     _victims="$(pgrep -f "$TARGET/rootfs" 2>/dev/null) $(pgrep -f "$TARGET/bin/proot" 2>/dev/null)"
     # Plus whoever holds our two ports and really runs out of the rootfs.
@@ -785,7 +792,7 @@ main() {
 MP_CONFIG_ROOT="$LEGACY_CONFIG"
 CORE_DIR="$CORE_DIR"
 MEDIA_DIR="$MEDIA_DIR"
-WEB_PORT="13000"
+WEB_PORT="13010"
 API_PORT="3001"
 TZ_VALUE="Asia/Shanghai"
 EOF
@@ -801,20 +808,20 @@ EOF
 # MoviePilot native SPK settings (shell syntax)
 CORE_DIR="$CORE_DIR"
 MEDIA_DIR="$MEDIA_DIR"
-WEB_PORT="13000"
+WEB_PORT="13010"
 API_PORT="3001"
 TZ_VALUE="Asia/Shanghai"
 EOF
         chmod 644 "$CFG"
     fi
-    # WEB_PORT defaults to 13000, but a settings.conf written by r14 still says
+    # WEB_PORT defaults to 13010, but a settings.conf written by r14 still says
     # 3000 and would win (load_settings sources the file after setting the
     # defaults). Force the line on every install/upgrade.
     if [ -f "$CFG" ] && grep -q '^WEB_PORT=' "$CFG" 2>/dev/null; then
-        sed -i 's/^WEB_PORT=.*/WEB_PORT="13000"/' "$CFG" 2>/dev/null && \
-            log "postinst: WEB_PORT=13000 in $CFG"
+        sed -i 's/^WEB_PORT=.*/WEB_PORT="13010"/' "$CFG" 2>/dev/null && \
+            log "postinst: WEB_PORT=13010 in $CFG"
     fi
-    echo "MoviePilot 3.3.2 native SPK installed. Data: $ROOT  Web: http://<NAS>:13000" \
+    echo "MoviePilot 3.3.2 native SPK installed. Data: $ROOT  Web: http://<NAS>:13010" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
     exit 0
 }
@@ -929,7 +936,7 @@ def patch_nginx_port() -> None:
 
     docker/nginx.template.conf says "listen ${NGINX_PORT}", and entrypoint.sh
     renders it with envsubst, so exporting NGINX_PORT would normally be enough.
-    Do it here as well: the rendered file then listens on 13000 no matter what
+    Do it here as well: the rendered file then listens on 13010 no matter what
     the entrypoint does with the variable, which is the whole point of r15 -
     the DSM package version still owns 3000.
     """
