@@ -5,8 +5,8 @@
 # 数据目录 <卷>/@appdata/MoviePilot/config 由 DSM 保留。
 set -eu
 
-RELEASE="v3.3.1-native-r20"
-FILE="MoviePilot-3.3.1-20.spk"
+RELEASE="v3.3.2-native-r21"
+FILE="MoviePilot-3.3.2-21.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 

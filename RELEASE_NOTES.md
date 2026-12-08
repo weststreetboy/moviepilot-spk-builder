@@ -1,7 +1,20 @@
-# MoviePilot 3.3.1 原生 SPK r20（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.2 原生 SPK r21（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
+## r21：上游升到 3.3.2，并把 adminport 加回来
+
+上游 3.3.2 的更新都在应用层：消息渠道统一入口、按消息类型/对象/群组细分通知规则、渠道审批与按渠道自动下载、音乐功能总开关、整理队列「全部停止」、115 分片断点续传、AMLL 逐词歌词、壁纸轮换，以及网页端流式对话的话题修复。运行层（proot、绑定、启停脚本）一行没动，r20 的三处修复原样继承。
+
+这一版还补了 r16 当初被 DSM 逼着去掉的东西：`INFO` 里重新声明 `adminport="13000"`。没有它，套件中心详情页不显示 URL 行、也没有「打开」按钮——OpenList 那行 `http://192.168.50.4:5244` 就是它的 adminport 带来的。
+
+r15 当年报 `error 283 package port conflicts with others, port: 13000` 不是幽灵端口：当时机器上装的正是 r14，它的 nginx 正在 13000 上监听着，DSM 在 `prepare_install` 阶段看到了占用。所以正确装法是**先停再装**：
+
+```bash
+sudo synopkg stop MoviePilot && sudo synopkg install /path/MoviePilot-3.3.2-21.spk && sudo synopkg start MoviePilot
+```
+
+停掉之后端口空出来，检查无话可说；装完 `URL` 行出现，指向 `http://<NAS>:13000`。要是你跳过 stop 直接装又撞上 283，就是这个原因，不是包坏了。
 ## r20：清端口、把宿主机卷带进 guest、补运行期目录归属
 
 r19 装上去能起来，但真机暴露三个问题，全部在这一版修掉：

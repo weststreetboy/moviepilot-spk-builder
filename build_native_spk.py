@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Build a DSM 7 native SPK for MoviePilot v3.3.1 from the official OCI image.
+Build a DSM 7 native SPK for MoviePilot v3.3.2 from the official OCI image.
 
 The image runtime is Debian trixie / Python 3.14.7. DSM ships an older glibc,
 so binaries cannot be executed directly. The SPK therefore installs a private
@@ -40,8 +40,8 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 /config:/config" mapped the NAS' root-owned /config and the entrypoint died on
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
-Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilot-3.3.1-20.spk
+Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.2)
+Output: dist/MoviePilot-3.3.2-21.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.1-20.spk"
+OUT = DIST / "MoviePilot-3.3.2-21.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.1-20"
+VERSION = "3.3.2-21"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -72,12 +72,12 @@ def write(path: Path, content: str, mode: int = 0o644) -> None:
     os.chmod(path, mode)
 
 
-# No adminport: DSM's prepare_install port check rejected the package twice on
-# this NAS - 3000 ("package port conflicts with others") while the DSM package
-# version was still installed, and then 13000 although /var/packages/*/INFO
-# declares no such port and nothing listens on it. Without a declared port the
-# check has nothing to compare; the web UI still listens on 13000 and is opened
-# by URL instead of the Package Center "打开" button.
+# adminport is declared again (r16 dropped it). Without it Package Center shows no
+# URL and no "打开" button - the row OpenList gets from its own adminport. The r15
+# rejection was not a phantom port: the package that was installed at the time was
+# listening on 13000 while the upgrade ran, so DSM's check saw the port taken.
+# Install with the package stopped (synopkg stop, install, start) and the check has
+# nothing to trip over.
 INFO = f'''package="{PKG}"
 displayname="MoviePilot"
 displayname_chs="MoviePilot"
@@ -90,6 +90,7 @@ maintainer_url="https://github.com/jxxghp/MoviePilot"
 distributor="Angel Studio"
 distributor_url="https://github.com/weststreetboy/moviepilot-spk-builder"
 arch="x86_64"
+adminport="{WEB_PORT}"
 firmware="7.0"
 os_min_ver="7.0-40000"
 thirdparty="yes"
@@ -104,17 +105,28 @@ package_icon="PACKAGE_ICON.PNG"
 package_icon_256="PACKAGE_ICON_256.PNG"
 '''
 
-LICENSE = """MoviePilot v3.3.1 - Synology DSM 7 native SPK
+LICENSE = """MoviePilot v3.3.2 - Synology DSM 7 native SPK
 
 Upstream: https://github.com/jxxghp/MoviePilot
 The upstream project is provided for study and personal exchange only.
 No commercial use. See the upstream repository for full terms.
 
 This package redistributes the upstream application together with its
-official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
+official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.2.
 """
 
-CHANGELOG = """3.3.1-20
+CHANGELOG = """3.3.2-21
+  - Upstream 3.3.2: channel management, per-channel notification rules,
+    approval-driven downloads, the music master switch, queue-wide stop, 115
+    resumable upload, AMLL lyrics, wallpaper rotation, plus the agent fix.
+  - INFO declares adminport="13000" again, so Package Center shows the URL row
+    and an Open button instead of leaving the package with no entry point.
+    Install with the package stopped (synopkg stop, install, start): DSM's
+    prepare_install check rejects the port while our own nginx still holds it,
+    which is exactly what happened to 3.3.1-15.
+  - Package revision 21 on top of 3.3.1-20; proot runtime, bindings and stop
+    logic are unchanged from r20.
+3.3.1-20
   - Stop/start cover the API port as well, and identify process owners through
     /proc/<pid>/exe instead of the command line. proot children can show up as a
     bare "MoviePilot" with no path, so the rootfs path match missed one: it kept
@@ -267,7 +279,7 @@ CHANGELOG = """3.3.1-20
   - Static proot v5.5.0 provides userspace rootfs isolation without
     mount(2)/chroot(2).
   - Package ID is MoviePilot (same id as the DSM package version, so this is an in-place upgrade).
-  - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.1.
+  - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.2.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
 """
 
@@ -802,7 +814,7 @@ EOF
         sed -i 's/^WEB_PORT=.*/WEB_PORT="13000"/' "$CFG" 2>/dev/null && \
             log "postinst: WEB_PORT=13000 in $CFG"
     fi
-    echo "MoviePilot 3.3.1 native SPK installed. Data: $ROOT  Web: http://<NAS>:13000" \
+    echo "MoviePilot 3.3.2 native SPK installed. Data: $ROOT  Web: http://<NAS>:13000" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
     exit 0
 }
