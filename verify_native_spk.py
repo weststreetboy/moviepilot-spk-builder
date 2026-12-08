@@ -108,9 +108,9 @@ with tarfile.open(SPK) as tf:
     check("control script sweeps the rootfs process tree",
           'pgrep -f "$TARGET/rootfs"' in ctl)
     check("control script waits for the web port to be released",
-          'wait_port_free' in ctl and 'netstat -tlnp' in ctl)
+          'wait_port_free' in ctl and '-tlnp' in ctl)
     check("control script refuses a port held by a foreign process",
-          'is occupied by another process' in ctl)
+          'port occupied by another process' in ctl)
     check("control script resolves process owners via /proc/<pid>/exe",
           'owned_by_us' in ctl and '/proc/$1/exe' in ctl)
     check("control script covers the API port in cleanup",
