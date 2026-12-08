@@ -61,6 +61,9 @@ ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
 VERSION = "3.3.1-15"
+# The DSM package version of MoviePilot keeps port 3000 declared, so this one
+# takes 13000 (see CHANGELOG 3.3.1-15).
+WEB_PORT = "13000"
 
 
 def write(path: Path, content: str, mode: int = 0o644) -> None:
@@ -644,6 +647,29 @@ def patch_gosu() -> None:
             print(f"gosu shim: {rel}")
 
 
+def patch_nginx_port() -> None:
+    """Bake the web port into the nginx template.
+
+    docker/nginx.template.conf says "listen ${NGINX_PORT}", and entrypoint.sh
+    renders it with envsubst, so exporting NGINX_PORT would normally be enough.
+    Do it here as well: the rendered file then listens on 13000 no matter what
+    the entrypoint does with the variable, which is the whole point of r15 -
+    the DSM package version still owns 3000.
+    """
+    hits = 0
+    for conf in sorted((SRC / "etc" / "nginx").glob("*template*.conf")):
+        text = conf.read_text(encoding="utf-8", errors="surrogateescape")
+        new = text.replace("${NGINX_PORT}", WEB_PORT)
+        new = new.replace("listen 3000;", f"listen {WEB_PORT};")
+        if new != text:
+            conf.write_text(new, encoding="utf-8", errors="surrogateescape")
+            hits += text.count("${NGINX_PORT}") + text.count("listen 3000;")
+            print(f"nginx port: {conf.name} -> {WEB_PORT}")
+    if not hits:
+        raise SystemExit("nginx template has no ${NGINX_PORT}/listen 3000 to patch")
+    print(f"nginx port: {hits} listen directive(s) moved to {WEB_PORT}")
+
+
 def build() -> None:
     if not SRC.is_dir():
         raise SystemExit(f"payload rootfs missing: {SRC}")
@@ -655,6 +681,7 @@ def build() -> None:
             raise SystemExit(f"required path missing: {p}")
 
     patch_gosu()
+    patch_nginx_port()
 
     if STAGE.exists():
         shutil.rmtree(STAGE)

@@ -15,7 +15,7 @@ r14 在真机上装不进去，卡在 `prepare_install`：
 r15 换成绕开：**只动 Web 端口，不动数据目录**。
 
 - `INFO` 里 `adminport="13000"`，套件中心不会再有端口冲突。
-- 上游 `docker/nginx.template.conf` 是 `listen ${NGINX_PORT}`，由 `entrypoint.sh` 用 `envsubst` 渲染，所以只需把环境变量从写死的 3000 改成 `export NGINX_PORT="$WEB_PORT"`，nginx 就监听 13000；`listen [::]` 那行也随之改。
+- 上游 `docker/nginx.template.conf` 是 `listen ${NGINX_PORT}`，由 `entrypoint.sh` 用 `envsubst` 渲染。r15 两头都做了：构建时直接把模板里的 `${NGINX_PORT}` 烤成 `13000`，运行时不依赖渲染结果；同时 `export NGINX_PORT="$WEB_PORT"` 保持变量一致。`listen [::]` 那行也随之改。
 - `postinst` 会把 `settings.conf` 里的 `WEB_PORT=` 强制改成 13000——r14 写过的文件里是 3000，而 `load_settings` 是先设默认值再 source 这个文件，不覆盖就会被旧值顶回去。
 - API 端口仍是 3001。它是 `nginx → 127.0.0.1:$PORT` 的内部端口，只有本机能到，不影响使用。
 

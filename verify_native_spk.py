@@ -112,9 +112,10 @@ with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as pf:
     ngx = [n for n in pn if n.startswith("rootfs/etc/nginx/") and n.endswith("template.conf")]
     check("payload ships the nginx template", bool(ngx))
     ngx_text = "".join(pf.extractfile(n).read().decode("utf-8", "replace") for n in ngx)
-    check("nginx template listens on ${NGINX_PORT}", "listen ${NGINX_PORT}" in ngx_text)
-    ep_text = pf.extractfile("rootfs/entrypoint.sh").read().decode("utf-8", "replace")
-    check("entrypoint renders the template from NGINX_PORT", "NGINX_PORT" in ep_text)
+    check("nginx template listens on 13000", "listen 13000;" in ngx_text)
+    check("nginx template no longer defers the port to NGINX_PORT",
+          "${NGINX_PORT}" not in ngx_text)
+    check("nginx template dropped the old 3000", "listen 3000;" not in ngx_text)
     with pf.extractfile("bin/proot") as fh:
         check("payload proot is ELF", fh.read(4) == b"\x7fELF")
     gosu_members = [n for n in pn if n.endswith("/gosu") and not pn[n].isdir()]
