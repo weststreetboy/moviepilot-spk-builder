@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilot-3.3.1-18.spk"
+SPK = ROOT / "dist" / "MoviePilot-3.3.1-19.spk"
 
 failures = []
 def check(name, cond):
@@ -19,10 +19,16 @@ with tarfile.open(SPK) as tf:
     names = {m.name: m for m in tf.getmembers()}
     for n in ("INFO", "LICENSE", "CHANGELOG", "package.tgz", "conf/privilege",
               "scripts/start-stop-status", "scripts/postinst", "scripts/preuninst",
+              "scripts/preupgrade", "scripts/postupgrade",
               "PACKAGE_ICON.PNG", "PACKAGE_ICON_256.PNG"):
         check(f"member {n}", n in names)
+    preup = tf.extractfile("scripts/preupgrade").read().decode("utf-8")
+    check("preupgrade stops the old instance", "kill -TERM" in preup)
+    postup = tf.extractfile("scripts/postupgrade").read().decode("utf-8")
+    check("postupgrade is the postinst body",
+          "postinst: relinked" in postup and "MP_CONFIG_ROOT" in postup)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package=\"MoviePilot\"', 'version="3.3.1-18"',
+    for field in ('package=\"MoviePilot\"', 'version="3.3.1-19"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
                   'maintainer="jXxghp"', 'distributor="Angel Studio"',
                   'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):

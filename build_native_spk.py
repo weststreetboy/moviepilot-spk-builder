@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilot-3.3.1-18.spk
+Output: dist/MoviePilot-3.3.1-19.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.1-18.spk"
+OUT = DIST / "MoviePilot-3.3.1-19.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.1-18"
+VERSION = "3.3.1-19"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -114,7 +114,14 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-18
+CHANGELOG = """3.3.1-19
+  - Add scripts/preupgrade and scripts/postupgrade. DSM refuses an in-place
+    upgrade unless the SPK carries both hooks:
+      error 261 "package does not have preupgrade / postupgrade script"
+    The old package is installed under the same id, so r18 was treated as an
+    upgrade and stopped at prepare_install. preupgrade stops a leftover instance;
+    postupgrade is the same body as postinst, which is what runs on an upgrade.
+3.3.1-18
   - Package ID is MoviePilot again (it was MoviePilotNative7 since r9). DSM now
     treats this SPK as an in-place upgrade of the DSM package version 3.1.5
     instead of a second package: one entry in Package Center, the old program
@@ -263,7 +270,7 @@ RUN_DIR="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGHOME:-/tmp}}"
 PIDFILE="$RUN_DIR/${PKG}.pid"
 LOG="$RUN_DIR/${PKG}.log"
 # Config directory of the DSM "套件版" MoviePilot package (Docker-style SPK).
-# It holds user.db, plugins/ and plugins/AutoBackup/*.zip. Since 3.3.1-18 this
+# It holds user.db, plugins/ and plugins/AutoBackup/*.zip. Since 3.3.1-19 this
 # package carries the same id, so this is our own target dir; the old package
 # reached its data through target/config -> <vol>/@appdata/MoviePilot/config,
 # and an in-place upgrade replaces target, so postinst recreates that symlink
@@ -333,7 +340,7 @@ load_settings() {
             log "WARN: MP_CONFIG_ROOT=$MP_CONFIG_ROOT not found, falling back to $CONFIG_DIR"
         fi
     fi
-    # 3.3.1-18: same package id as the DSM version, so an upgrade replaces
+    # 3.3.1-19: same package id as the DSM version, so an upgrade replaces
     # target/ and takes the target/config symlink with it. The data itself
     # lives in <vol>/@appdata/MoviePilot/config; use it directly when the
     # symlink (or MP_CONFIG_ROOT) is gone.
@@ -660,6 +667,24 @@ main "$@"
 PREINST = r'''#!/bin/sh
 exit 0
 '''
+# DSM refuses an in-place upgrade of an installed package unless the SPK carries
+# both hooks (error 261 "package does not have preupgrade / postupgrade script").
+# preupgrade only has to stop what we may still be running; postupgrade runs in
+# place of postinst on an upgrade, so it is the very same script.
+PREUPGRADE = r'''#!/bin/sh
+# preupgrade - stop the old instance before DSM replaces target/
+''' + HELPERS + r'''
+main() {
+    if [ -f "$PIDFILE" ]; then
+        _pid="$(cat "$PIDFILE" 2>/dev/null)"
+        [ -n "$_pid" ] && kill -TERM "$_pid" 2>/dev/null
+        rm -f "$PIDFILE"
+    fi
+    echo "MoviePilot preupgrade: stopped old instance (if any)." >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+    exit 0
+}
+main "$@"
+'''
 POSTUNINST = r'''#!/bin/sh
 exit 0
 '''
@@ -778,6 +803,8 @@ def build() -> None:
         "postinst": POSTINST,
         "preuninst": PREUNINST,
         "postuninst": POSTUNINST,
+        "preupgrade": PREUPGRADE,
+        "postupgrade": POSTINST,
         "install.sh": POSTINST,
         "uninstall.sh": PREUNINST,
         "start.sh": START_SH,

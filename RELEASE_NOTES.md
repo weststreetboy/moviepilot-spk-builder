@@ -1,7 +1,23 @@
-# MoviePilot 3.3.1 原生 SPK r18（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r19（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
+## r19：补 preupgrade / postupgrade，升级才被 DSM 接受
+
+r18 装不上，DSM 直接拒绝：
+
+```json
+{"code":261,"description":"package does not have preupgrade / postupgrade script","stage":"prepare_install"}
+```
+
+因为包 ID 和老套件相同，DSM 走的是**升级**流程，而升级流程要求 SPK 必须带这两个钩子（r9 之后一直是独立包 ID，走的是全新安装，所以从没触发过）。
+
+修法：
+
+- `scripts/preupgrade`：升级前把可能还活着的旧进程停掉，别无他事。
+- `scripts/postupgrade`：升级流程里顶替 `postinst` 的那一步，内容与 `postinst` 完全相同（建目录、重建 `target/config` 软链、chown、写 `settings.conf`、强制 `WEB_PORT=13000`）。
+
+校验里加了两条断言：`preupgrade` 必须含 `kill -TERM`，`postupgrade` 必须含 `postinst: relinked` 与 `MP_CONFIG_ROOT`，防止以后有人只改一个。
 ## r18：包 ID 改回 MoviePilot，对老套件是原地升级
 
 从 r9 起包 ID 一直是 `MoviePilotNative7`（为了避开老套件）。现在改回 `MoviePilot`：
