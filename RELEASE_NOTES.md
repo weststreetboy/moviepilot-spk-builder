@@ -1,4 +1,4 @@
-# MoviePilot 3.3.1 原生 SPK r19（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r20（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
@@ -106,13 +106,13 @@ r17 干脆**不声明端口**：INFO 里的 `adminport` 整行删掉，检查没
 sudo curl -fsSL -o /tmp/install-mp.sh https://raw.githubusercontent.com/weststreetboy/moviepilot-spk-builder/main/install-on-nas.sh && sudo sh /tmp/install-mp.sh
 ```
 
-装完看这两行，确认端口和配置目录都对：
+装完确认启动正常：
 
 ```bash
-sudo grep -E 'WEB_PORT|postinst: config root|preflight: host-config|Started OK' /var/packages/MoviePilotNative7/var/MoviePilotNative7.log | tail -5
+sudo grep -E 'Started OK|port occupied|still hold ports' /volume6/@appdata/MoviePilot/MoviePilot.log | tail -5 && sudo curl -s http://127.0.0.1:3001/health/ready
 ```
 
-期望 `Started OK. Web: http://<NAS>:13000`，并且 `postinst: WEB_PORT=13000 in ...` 出现。
+期望看到 `Started OK. Web: http://<NAS>:13000`，`/health/ready` 返回 `{"status":"ok"}`。
 
 ## 校验
 
