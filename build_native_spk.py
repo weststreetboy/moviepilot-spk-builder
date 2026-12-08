@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-16.spk
+Output: dist/MoviePilotNative7-3.3.1-17.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-16.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-17.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-16"
+VERSION = "3.3.1-17"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -114,7 +114,17 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-16
+CHANGELOG = """3.3.1-17
+  - postinst now adopts the legacy config root before chowning it. r16 installed
+    cleanly (r15's adminport check is gone) but the service died on
+      chown: changing ownership of '/config/agent/...': Operation not permitted
+      mkdir: cannot create directory '/config/.browser': Permission denied
+    because on a fresh install settings.conf does not exist yet, so
+    load_settings had no MP_CONFIG_ROOT and the chown ran against our own
+    data/config while /volume6/@appdata/MoviePilot/config stayed owned by the
+    other package's account. main() now switches CONFIG_DIR to LEGACY_CONFIG
+    when that directory exists, so the recursive chown covers it.
+3.3.1-16
   - Drop adminport from INFO. r15 declared adminport="13000" and DSM still
     refused the install at prepare_install:
     error 283 "package port conflicts with others", port 13000
@@ -508,6 +518,14 @@ POSTINST = r'''#!/bin/sh
 ''' + HELPERS + r'''
 main() {
     load_settings
+    # Adopt the other package's config directory before the chown below. On a
+    # fresh install settings.conf does not exist yet, so load_settings never saw
+    # MP_CONFIG_ROOT and the chown used to land on our own data/config only -
+    # the legacy tree stayed owned by MoviePilot and the entrypoint died with
+    # "mkdir: cannot create directory '/config/.browser': Permission denied".
+    if [ -d "$LEGACY_CONFIG" ]; then
+        CONFIG_DIR="$LEGACY_CONFIG"
+    fi
     # postinst runs as root, the service runs as the unprivileged package
     # account. That account's name is not usable here (r7's chown to
     # SYNOPKG_PKGUSER silently did nothing, so /config stayed root-owned and

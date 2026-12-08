@@ -1,7 +1,25 @@
-# MoviePilot 3.3.1 原生 SPK r16（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r17（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
+## r17：postinst 先把老配置目录接管下来
+
+r17 装机时 `postinst` 的 chown 落在了我们自己刚建的 `data/config` 上——首次安装时 `settings.conf` 还不存在，`load_settings` 里 `MP_CONFIG_ROOT` 是空的，于是老目录 `/volume6/@appdata/MoviePilot/config` 仍属于 `MoviePilot` 账号，服务启动后：
+
+```
+chown: changing ownership of '/config/agent/...': Operation not permitted
+mkdir: cannot create directory '/config/.browser': Permission denied
+[ERROR] → 无法创建 CloakBrowser 缓存目录：/config/.browser/cloakbrowser
+ERROR: proot exited during startup
+```
+
+修法：`postinst` 的 `main()` 在 `load_settings` 之后立刻判断 `LEGACY_CONFIG` 是否存在，存在就把 `CONFIG_DIR` 指过去，然后再 mkdir/chown，接管就发生在启动之前。
+
+已经装了 r16 的机器不必重装，root 手动接管一次即可（属主换成服务账号 uid/gid，`postinst` 里用的就是这个）：
+
+```bash
+sudo chown -R $(stat -c '%u:%g' /volume6/@apphome/MoviePilotNative7) /volume6/@appdata/MoviePilot/config && sudo synopkg start MoviePilotNative7
+```
 ## r16：去掉 adminport 声明，Web 仍然在 13000
 
 r14 卡在 3000，r15 把端口改成 13000 之后又卡在 13000：
@@ -12,7 +30,7 @@ r14 卡在 3000，r15 把端口改成 13000 之后又卡在 13000：
 
 但 NAS 上查过了：`/var/packages/*/INFO` 里没有任何套件声明 13000，`netstat -ltnp` 也没有进程监听 13000；而 3000 那次确实有真进程在听（`0.0.0.0:3000 python3`，老套件的后端）。也就是说 DSM 的这个端口检查不是"换一个没人用的号码"能过关的。
 
-r16 干脆**不声明端口**：INFO 里的 `adminport` 整行删掉，检查没有可比对的值，安装不再卡在 `prepare_install`。
+r17 干脆**不声明端口**：INFO 里的 `adminport` 整行删掉，检查没有可比对的值，安装不再卡在 `prepare_install`。
 
 - nginx 仍监听 13000，靠的是两处硬保证：构建时把 `docker/nginx.template.conf` 里的 `listen ${NGINX_PORT}` 直接写成 `listen 13000`，运行时再 `export NGINX_PORT="$WEB_PORT"`。`listen [::]` 那行一起改。
 - `postinst` 会把 `settings.conf` 里的 `WEB_PORT=` 强制改成 13000（r14 写的文件里是 3000，`load_settings` 是设完默认值才 source，旧值会顶回来）。

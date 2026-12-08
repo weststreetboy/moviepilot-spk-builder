@@ -3,8 +3,8 @@
 # 用法: sudo sh install-on-nas.sh
 set -eu
 
-RELEASE="v3.3.1-native-r16"
-FILE="MoviePilotNative7-3.3.1-16.spk"
+RELEASE="v3.3.1-native-r17"
+FILE="MoviePilotNative7-3.3.1-17.spk"
 URL="https://github.com/weststreetboy/moviepilot-spk-builder/releases/download/${RELEASE}/${FILE}"
 DEST="/tmp/${FILE}"
 
