@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.1-native-r15 >/dev/null 2>&1 && gh release delete v3.3.1-native-r15 -y || true
-          gh release create v3.3.1-native-r15 \
-            dist/MoviePilotNative7-3.3.1-15.spk \
-            --title "MoviePilot 3.3.1 native SPK r15 (web UI on port 13000, coexists with the DSM package version)" \
+          gh release view v3.3.1-native-r16 >/dev/null 2>&1 && gh release delete v3.3.1-native-r16 -y || true
+          gh release create v3.3.1-native-r16 \
+            dist/MoviePilotNative7-3.3.1-16.spk \
+            --title "MoviePilot 3.3.1 native SPK r16 (web UI on port 13000, coexists with the DSM package version)" \
             --notes-file RELEASE_NOTES.md

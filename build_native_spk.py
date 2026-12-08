@@ -41,7 +41,7 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
 Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.1)
-Output: dist/MoviePilotNative7-3.3.1-15.spk
+Output: dist/MoviePilotNative7-3.3.1-16.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilotNative7-3.3.1-15.spk"
+OUT = DIST / "MoviePilotNative7-3.3.1-16.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilotNative7"
-VERSION = "3.3.1-15"
+VERSION = "3.3.1-16"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13000"
@@ -72,6 +72,12 @@ def write(path: Path, content: str, mode: int = 0o644) -> None:
     os.chmod(path, mode)
 
 
+# No adminport: DSM's prepare_install port check rejected the package twice on
+# this NAS - 3000 ("package port conflicts with others") while the DSM package
+# version was still installed, and then 13000 although /var/packages/*/INFO
+# declares no such port and nothing listens on it. Without a declared port the
+# check has nothing to compare; the web UI still listens on 13000 and is opened
+# by URL instead of the Package Center "打开" button.
 INFO = f'''package="{PKG}"
 displayname="MoviePilot"
 displayname_chs="MoviePilot"
@@ -94,7 +100,6 @@ silent_upgrade="yes"
 silent_uninstall="yes"
 support_center="no"
 reloadui="no"
-adminport="13000"
 package_icon="PACKAGE_ICON.PNG"
 package_icon_256="PACKAGE_ICON_256.PNG"
 '''
@@ -109,19 +114,27 @@ This package redistributes the upstream application together with its
 official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.1.
 """
 
-CHANGELOG = """3.3.1-15
+CHANGELOG = """3.3.1-16
+  - Drop adminport from INFO. r15 declared adminport="13000" and DSM still
+    refused the install at prepare_install:
+    error 283 "package port conflicts with others", port 13000
+    although no /var/packages/*/INFO declares 13000 and no process listens on
+    it (checked with grep over every INFO and netstat -ltnp), while port 3000
+    did have a live listener - the old package's python3. The check therefore
+    cannot be satisfied by choosing a quieter number, so the package declares
+    no port at all and nginx listens on 13000 regardless.
+    Consequence: Package Center shows no "打开" entry; open
+    http://<NAS>:13000 manually.
+3.3.1-15
   - Web UI moved from port 3000 to 13000. On the NAS that already runs the DSM
     package version of MoviePilot (id "MoviePilot", 3.1.5 from the imnks
     source) the r14 install failed at prepare_install with
-    error 283 "package port conflicts with others", port 3000: that package
-    stays installed - only stopped - and still declares 3000, so DSM refuses
-    the second package on the same port.
+    error 283 "package port conflicts with others", port 3000.
     The upstream nginx config is docker/nginx.template.conf rendered through
-    envsubst, so only NGINX_PORT moves; start-stop-status now exports
-    NGINX_PORT="$WEB_PORT" instead of a hardcoded 3000, INFO declares
-    adminport="13000", and postinst rewrites a stale WEB_PORT="3000" line in
-    settings.conf (r14 wrote that) because load_settings sources the file after
-    the defaults.
+    envsubst, so the build bakes 13000 into the template and start-stop-status
+    exports NGINX_PORT="$WEB_PORT"; postinst rewrites a stale WEB_PORT="3000"
+    line in settings.conf (r14 wrote that) because load_settings sources the
+    file after the defaults.
     The API port stays 3001 - nginx proxies 127.0.0.1:$PORT and only the NAS
     itself reaches it. Consequence: the old package must stay stopped; two
     stacks on 3001 would clash, and both would write the same user.db anyway.

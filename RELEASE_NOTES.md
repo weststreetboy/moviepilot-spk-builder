@@ -1,28 +1,27 @@
-# MoviePilot 3.3.1 原生 SPK r15（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.1 原生 SPK r16（群晖 DS1821+ / DSM 7）
 
 从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.1` 提取完整运行时打包的原生套件。
 
-## r15：Web 端口从 3000 改成 13000
+## r16：去掉 adminport 声明，Web 仍然在 13000
 
-r14 在真机上装不进去，卡在 `prepare_install`：
+r14 卡在 3000，r15 把端口改成 13000 之后又卡在 13000：
 
 ```json
-"error":{"code":283,"description":"package port conflicts with others","port":3000}
+{"code":283,"description":"package port conflicts with others","port":13000}
 ```
 
-原因是另一套 DSM 套件版 MoviePilot（id `MoviePilot`，3.1.5，矿神源）还装着——只是停了——它在 INFO 里声明了 3000，DSM 就认为端口被占。要腾出 3000 只能卸载它，代价是 `/volume6/@appstore/MoviePilot` 连同配置一起被删。
+但 NAS 上查过了：`/var/packages/*/INFO` 里没有任何套件声明 13000，`netstat -ltnp` 也没有进程监听 13000；而 3000 那次确实有真进程在听（`0.0.0.0:3000 python3`，老套件的后端）。也就是说 DSM 的这个端口检查不是"换一个没人用的号码"能过关的。
 
-r15 换成绕开：**只动 Web 端口，不动数据目录**。
+r16 干脆**不声明端口**：INFO 里的 `adminport` 整行删掉，检查没有可比对的值，安装不再卡在 `prepare_install`。
 
-- `INFO` 里 `adminport="13000"`，套件中心不会再有端口冲突。
-- 上游 `docker/nginx.template.conf` 是 `listen ${NGINX_PORT}`，由 `entrypoint.sh` 用 `envsubst` 渲染。r15 两头都做了：构建时直接把模板里的 `${NGINX_PORT}` 烤成 `13000`，运行时不依赖渲染结果；同时 `export NGINX_PORT="$WEB_PORT"` 保持变量一致。`listen [::]` 那行也随之改。
-- `postinst` 会把 `settings.conf` 里的 `WEB_PORT=` 强制改成 13000——r14 写过的文件里是 3000，而 `load_settings` 是先设默认值再 source 这个文件，不覆盖就会被旧值顶回去。
-- API 端口仍是 3001。它是 `nginx → 127.0.0.1:$PORT` 的内部端口，只有本机能到，不影响使用。
+- nginx 仍监听 13000，靠的是两处硬保证：构建时把 `docker/nginx.template.conf` 里的 `listen ${NGINX_PORT}` 直接写成 `listen 13000`，运行时再 `export NGINX_PORT="$WEB_PORT"`。`listen [::]` 那行一起改。
+- `postinst` 会把 `settings.conf` 里的 `WEB_PORT=` 强制改成 13000（r14 写的文件里是 3000，`load_settings` 是设完默认值才 source，旧值会顶回来）。
+- API 端口仍是 3001，`nginx → 127.0.0.1:$PORT`，只有本机可达。
 
 **代价**：
 
-1. 老套件必须保持**停用**。不是端口 3000 的问题了，而是它的 3001 会和我们的撞；更关键的是两边指向同一个 `user.db`，同时跑等于两个进程同写一个 SQLite 库，必坏。
-2. 访问地址变成 `http://<NAS>:13000`，套件中心"打开"按钮已经按 13000 配好。
+1. 套件中心不再有"打开"按钮，直接访问 `http://<NAS>:13000`。
+2. 老套件必须保持**停用**。它现在其实还在跑（3000 上那个 `python3`），必须停——它的 3001 会和我们的撞，而且两边指向同一个 `user.db`，同时跑就是两个进程同写一个 SQLite 库。
 
 ## 沿用 r14：配置目录指向套件版老目录
 
