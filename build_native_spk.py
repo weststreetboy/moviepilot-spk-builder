@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Build a DSM 7 native SPK for MoviePilot v3.3.2 from the official OCI image.
+Build a DSM 7 native SPK for MoviePilot v3.3.3 from the official OCI image.
 
 The image runtime is Debian trixie / Python 3.14.7. DSM ships an older glibc,
 so binaries cannot be executed directly. The SPK therefore installs a private
@@ -40,8 +40,8 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 /config:/config" mapped the NAS' root-owned /config and the entrypoint died on
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
-Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.2)
-Output: dist/MoviePilot-3.3.2-21.spk
+Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.3)
+Output: dist/MoviePilot-3.3.3-1.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.2-22.spk"
+OUT = DIST / "MoviePilot-3.3.3-1.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.2-22"
+VERSION = "3.3.3-1"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13010"
@@ -104,17 +104,36 @@ package_icon="PACKAGE_ICON.PNG"
 package_icon_256="PACKAGE_ICON_256.PNG"
 '''
 
-LICENSE = """MoviePilot v3.3.2 - Synology DSM 7 native SPK
+LICENSE = """MoviePilot v3.3.3 - Synology DSM 7 native SPK
 
 Upstream: https://github.com/jxxghp/MoviePilot
 The upstream project is provided for study and personal exchange only.
 No commercial use. See the upstream repository for full terms.
 
 This package redistributes the upstream application together with its
-official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.2.
+official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.3.
 """
 
-CHANGELOG = """3.3.2-22
+CHANGELOG = """3.3.3-1
+  - Upstream 3.3.3: Synology Chat notifications gain a "view details" link
+    switch (off = no link preview), music settings keep site check-in / account
+    refresh after the music feature is disabled, failed DM delivery reasons are
+    preserved and deduplicated per scheduled task, AI assistant buttons stop
+    firing spurious "callback data format" errors.
+  - Media matching: no longer caches TMDB fallback identifications with a
+    mismatching year; sequel resources without a year are no longer excluded
+    over differing first-air years across sources, valid alias matches are kept.
+  - Popular / shared subscriptions apply the custom TMDB image domain, Emby
+    episode queries are scoped to the configured user (same-name libraries no
+    longer collide), site refresh and candidate handling reuse unchanged
+    torrent cache snapshots.
+  - Memory: idle thread pools release allocator caches, AI chat cache is
+    bounded by session count and memory budget. Vulnerable JSON dependency
+    replaced while keeping SDK/plugin import compatibility.
+  - Packaging unchanged from 3.3.2-22: package id MoviePilot (in-place
+    upgrade), runs as the unprivileged package user through static proot,
+    adminport 13010.
+3.3.2-22
   - Web moves 13000 -> 13010, and adminport follows. Package Center rejected the
     r21 upload on 13000 with "port 13000 is used by another service or reserved
     by the system" while the package was NOT installed (synopkg: non_installed)
@@ -286,7 +305,7 @@ CHANGELOG = """3.3.2-22
   - Static proot v5.5.0 provides userspace rootfs isolation without
     mount(2)/chroot(2).
   - Package ID is MoviePilot (same id as the DSM package version, so this is an in-place upgrade).
-  - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.2.
+  - Native DSM 7 package built from ghcr.io/jxxghp/moviepilot:3.3.3.
   - Private rootfs with Python 3.14.7, nginx, supervisor, ffmpeg and rclone.
 """
 
@@ -821,7 +840,7 @@ EOF
         sed -i 's/^WEB_PORT=.*/WEB_PORT="13010"/' "$CFG" 2>/dev/null && \
             log "postinst: WEB_PORT=13010 in $CFG"
     fi
-    echo "MoviePilot 3.3.2 native SPK installed. Data: $ROOT  Web: http://<NAS>:13010" \
+    echo "MoviePilot 3.3.3 native SPK installed. Data: $ROOT  Web: http://<NAS>:13010" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
     exit 0
 }

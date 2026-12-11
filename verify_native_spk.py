@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPK = ROOT / "dist" / "MoviePilot-3.3.2-22.spk"
+SPK = ROOT / "dist" / "MoviePilot-3.3.3-1.spk"
 
 failures = []
 def check(name, cond):
@@ -28,7 +28,7 @@ with tarfile.open(SPK) as tf:
     check("postupgrade is the postinst body",
           "postinst: relinked" in postup and "MP_CONFIG_ROOT" in postup)
     info = tf.extractfile("INFO").read().decode("utf-8")
-    for field in ('package=\"MoviePilot\"', 'version="3.3.2-22"',
+    for field in ('package=\"MoviePilot\"', 'version="3.3.3-1"',
                   'arch="x86_64"', 'firmware="7.0"', 'thirdparty="yes"',
                   'maintainer="jXxghp"', 'distributor="Angel Studio"',
                   'description_chs="MoviePilot是新一代智能化个人媒体库管理工具'):

@@ -1,4 +1,4 @@
-name: Build MoviePilot 3.3.2 native SPK
+name: Build MoviePilot 3.3.3 native SPK
 
 on:
   workflow_dispatch:
@@ -32,12 +32,12 @@ jobs:
       - name: Pull official image (GHCR, amd64)
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
-          docker pull --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.2
+          docker pull --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.3
 
       - name: Export payload from image
         run: |
           set -euxo pipefail
-          CID=$(docker create --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.2)
+          CID=$(docker create --platform linux/amd64 ghcr.io/jxxghp/moviepilot:3.3.3)
           mkdir -p payload/rootfs
           docker export "$CID" | tar -x -C payload/rootfs
           docker rm "$CID"
@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v3.3.2-native-r22 >/dev/null 2>&1 && gh release delete v3.3.2-native-r22 -y || true
-          gh release create v3.3.2-native-r22 \
-            dist/MoviePilot-3.3.2-22.spk \
-            --title "MoviePilot 3.3.2 native SPK r21 (package id MoviePilot, in-place upgrade, web on 13010 because DSM reserves 13000)" \
+          gh release view v3.3.3-native-r1 >/dev/null 2>&1 && gh release delete v3.3.3-native-r1 -y || true
+          gh release create v3.3.3-native-r1 \
+            dist/MoviePilot-3.3.3-1.spk \
+            --title "MoviePilot 3.3.3 native SPK r1 (package id MoviePilot, in-place upgrade, web on 13010 because DSM reserves 13000)" \
             --notes-file RELEASE_NOTES.md
