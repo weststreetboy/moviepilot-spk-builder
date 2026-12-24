@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Build a DSM 7 native SPK for MoviePilot v3.3.3 from the official OCI image.
+Build a DSM 7 native SPK for MoviePilot v3.3.9 from the official OCI image.
 
 The image runtime is Debian trixie / Python 3.14.7. DSM ships an older glibc,
 so binaries cannot be executed directly. The SPK therefore installs a private
@@ -40,8 +40,8 @@ bind point at the NAS' own path - r9 shipped exactly that bug, so "-b
 /config:/config" mapped the NAS' root-owned /config and the entrypoint died on
 "mkdir: cannot create directory '/config/.cache': Permission denied".
 
-Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.3)
-Output: dist/MoviePilot-3.3.3-1.spk
+Input : payload/rootfs  (docker export of ghcr.io/jxxghp/moviepilot:3.3.9)
+Output: dist/MoviePilot-3.3.9-1.spk
 """
 from __future__ import annotations
 
@@ -56,11 +56,11 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "payload" / "rootfs"
 STAGE = ROOT / "staging"
 DIST = ROOT / "dist"
-OUT = DIST / "MoviePilot-3.3.3-1.spk"
+OUT = DIST / "MoviePilot-3.3.9-1.spk"
 ICON_SRC = ROOT / "assets" / "package_icon.png"
 
 PKG = "MoviePilot"
-VERSION = "3.3.3-1"
+VERSION = "3.3.9-1"
 # The DSM package version of MoviePilot keeps port 3000 declared, so this one
 # takes 13000 (see CHANGELOG 3.3.1-15).
 WEB_PORT = "13010"
@@ -104,17 +104,25 @@ package_icon="PACKAGE_ICON.PNG"
 package_icon_256="PACKAGE_ICON_256.PNG"
 '''
 
-LICENSE = """MoviePilot v3.3.3 - Synology DSM 7 native SPK
+LICENSE = """MoviePilot v3.3.9 - Synology DSM 7 native SPK
 
 Upstream: https://github.com/jxxghp/MoviePilot
 The upstream project is provided for study and personal exchange only.
 No commercial use. See the upstream repository for full terms.
 
 This package redistributes the upstream application together with its
-official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.3.
+official runtime layout extracted from ghcr.io/jxxghp/moviepilot:3.3.9.
 """
 
-CHANGELOG = """3.3.3-1
+CHANGELOG = """3.3.9-1
+  - Upstream 3.3.9 (2026-12-23): 2026 annual automation report with three
+    visual themes and browser-side export, PWA icon/cache loading optimisation,
+    XBTIT site support (user profile, ratio, seeding and download stats).
+  - Runtime layout verified compatible: entrypoint.sh, supervisord.conf and
+    docker/nginx.template.conf are unchanged from 3.3.1; Python 3.14.7 base.
+  - Same package id (MoviePilot) and adminport 13010 as 3.3.3-1, so Package
+    Center treats this as an in-place upgrade and keeps @appdata config.
+3.3.3-1
   - Upstream 3.3.3: Synology Chat notifications gain a "view details" link
     switch (off = no link preview), music settings keep site check-in / account
     refresh after the music feature is disabled, failed DM delivery reasons are
@@ -840,7 +848,7 @@ EOF
         sed -i 's/^WEB_PORT=.*/WEB_PORT="13010"/' "$CFG" 2>/dev/null && \
             log "postinst: WEB_PORT=13010 in $CFG"
     fi
-    echo "MoviePilot 3.3.3 native SPK installed. Data: $ROOT  Web: http://<NAS>:13010" \
+    echo "MoviePilot 3.3.9 native SPK installed. Data: $ROOT  Web: http://<NAS>:13010" \
         >> "${SYNOPKG_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
     exit 0
 }

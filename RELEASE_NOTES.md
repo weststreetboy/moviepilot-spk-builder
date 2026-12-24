@@ -1,21 +1,18 @@
-# MoviePilot 3.3.3 原生 SPK r1（群晖 DS1821+ / DSM 7）
+# MoviePilot 3.3.9 原生 SPK（群晖 DS1821+ / DSM 7）
 
-从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.3` 提取完整运行时打包的原生套件，是 3.3.2-22 的原地升级：包 id 仍是 `MoviePilot`，数据、插件、配置全部保留。
+从官方镜像 `ghcr.io/jxxghp/moviepilot:3.3.9` 提取完整运行时打包的原生套件，是 3.3.3-1 的原地升级：包 id 仍是 `MoviePilot`，数据、插件、配置全部保留。
 
-## r1：上游升到 3.3.3
+## 上游 3.3.9 更新（2026-12-23）
 
-打包层一行没动（proot 私有 rootfs、run-as package、13010/adminport、启停与 preupgrade/postupgrade 全部继承 r22），只换了上游镜像并重打。上游 3.3.3 的改动：
+- **2026 年度自动化报告**：超级管理员可从仪表盘或头像菜单回顾下载、入库、订阅、深夜值守及 AI、插件使用情况，支持三种视觉主题、沉浸翻幕与长卷阅读，可在浏览器本地导出分享卡或完整长图，并自定义名称、隐藏片名与海报或展示社区勋章。
+- **PWA 加载与缓存优化**：压缩插件图标，改为按需缓存并限制缓存规模，减少首次加载流量和本地存储占用。
+- **XBTIT 站点支持**：新增用户资料与站点数据解析，支持读取上传下载量、分享率、积分，以及分页做种、下载中种子数量与体积。
 
-- **群晖 Chat 通知**：连接配置新增「查看详情」链接开关，默认开启；关掉后消息里不再附带跳转链接，避免群晖生成链接预览。
-- **音乐设置**：高级设置补齐「关闭音乐后保留站点访问」，关掉音乐功能后仍可按需保留音乐站点签到和账号状态刷新。
-- **通知失败提示**：保留私聊投递失败的具体原因，合并重复的定时任务结果投递失败提示，不再把通知发送失败误报成任务执行异常。
-- **AI 助手**：修复选择按钮失效、重复点击、助手未就绪时额外弹「回调数据格式错误」。
-- **识别与订阅**：不再缓存年份不符的 TMDB 回退识别结果；无年份续集不再因跨来源首播年份差异被误排除，有效别名匹配保留。
-- **热门/共享订阅**：图片地址正确套用 TMDB 自定义图片域名。
-- **Emby 剧集查询**：按配置用户查询可见剧集，修掉多个媒体库同名剧集查询失败。
-- **性能与内存**：站点刷新与订阅候选复用未变化的种子缓存快照；线程池空闲释放分配器线程缓存，AI 对话缓存加了会话数与内存预算上限；替换有已知漏洞的 JSON 序列化依赖，SDK 与插件导入保持兼容。
+## 打包层
 
-安装：套件中心手动安装 `MoviePilot-3.3.3-1.spk` 直接覆盖升级，装完访问 `http://192.168.50.4:13010`。
+与 3.3.3-1 完全一致，仅替换上游镜像并重打。已核对 3.3.9 的 `docker/entrypoint.sh`、`docker/supervisord.conf`、`docker/nginx.template.conf` 与 3.3.1 一致，proot 私有 rootfs、`run-as: package`、13010/adminport、启停与 `preupgrade`/`postupgrade` 全部沿用。
+
+安装：套件中心手动安装 `MoviePilot-3.3.9-1.spk` 直接覆盖升级，装完访问 `http://<NAS>:13010`。
 
 ## 3.3.2 r22：Web 端口从 13000 挪到 13010
 
@@ -150,14 +147,14 @@ sudo curl -fsSL -o /tmp/install-mp.sh https://raw.githubusercontent.com/weststre
 装完确认启动正常：
 
 ```bash
-sudo grep -E 'Started OK|port occupied|still hold ports' /volume6/@appdata/MoviePilot/MoviePilot.log | tail -5 && sudo curl -s http://127.0.0.1:3001/health/ready
+sudo grep -E 'Started OK|port occupied|still hold ports' /var/packages/MoviePilot/var/MoviePilot.log | tail -5 && sudo curl -s http://127.0.0.1:3001/health/ready
 ```
 
-期望看到 `Started OK. Web: http://<NAS>:13000`，`/health/ready` 返回 `{"status":"ok"}`。
+期望看到 `Started OK. Web: http://<NAS>:13010`，`/health/ready` 返回 `{"status":"ok"}`。
 
 ## 校验
 
-GitHub Actions 云端 70+ 项断言；本轮新增：`INFO adminport="13000"` 且不再出现 `adminport="3000"`、控制脚本必须写 `export NGINX_PORT="$WEB_PORT"` 且默认 `WEB_PORT="13000"`、不得残留 `export NGINX_PORT=3000`、`postinst` 必须包含 `WEB_PORT="13000"` 与 `sed -i 's/^WEB_PORT=.*/WEB_PORT="13000"/'`，并直接解包 `package.tgz` 断言镜像里的 `nginx.template.conf` 确实是 `listen ${NGINX_PORT}`、`entrypoint.sh` 确实读 `NGINX_PORT`——端口真能挪走才算通过。
+GitHub Actions 云端 100+ 项断言，覆盖 `run-as=package`、无 `tool` 段、无 `cap_*`、proot 参数与私有 passwd/group、nginx 13010 端口烘焙、gosu shim、`preupgrade`/`postupgrade`、载荷完整性。
 
 ## 说明
 
